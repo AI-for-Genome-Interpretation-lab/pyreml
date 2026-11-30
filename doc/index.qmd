@@ -108,6 +108,7 @@ model.random[0].table.head()
 - [Prediction](prediction.qmd)
 - [Multivariate analysis](multivariate.qmd)
 - [Random regressions and factors](random_regression.qmd)
+- [Ordinal and binomial responses](ordinal.qmd)
 - [Kinship matrices](kinships.qmd)
 - [The *Larix* dataset](larix.qmd)
 

@@ -24,6 +24,12 @@ This runs the full pipeline, calling this series of methods:
 
 - `.HMME()`, [Henderson's mixed model equations](#hmme) (HMME) for the random-effect predictions.
 
+For [ordinal traits](ordinal.qmd) specifically, the two following extra steps follow:
+
+- `DL()`, [Dempster-Lerning variance conversion](#dl) (DL) to convert the observed variances to the latent scale.
+
+- `newton()`, [Newton optimisation](#newton) of the latent parameters.
+
 REML and HMME are engaged whenever the model carries random effects, a residual variance structure,
 or several responses; otherwise the fitting process stops at the OLS step.
 
@@ -438,6 +444,110 @@ $\mathbf{u}$, in a single solve.
 The same system also yields the error variances of the estimates and predictions.
 See [Prediction](prediction.qmd) for the prediction error variance of
 $\hat{\mathbf{u}}$.
+
+## Binomial and ordinal traits {#ordinal}
+
+The ordinal responses are first considered as Gaussian, in a naive way: $y \sim \mathcal{N}(\mathbf{X}\beta_O, \mathbf{Z} \mathbf{G}_O \mathbf{Z}^\top + \mathbf{R}_O).$
+
+### Dempster-Lerner variance conversion {#dl}
+
+The random effects variance structure on the observed scale $\mathbf{G}_O$ is converted to the latent scale $\mathbf{G}_L$ using the Dempster-Lerner approach [@dempster_heritability_1950; @gianola_heritability_1979].
+
+- For each categorical response, $\tau_k$ are computed from the raw class incidence and the probit link $\Phi^{-1}$:
+
+$$\tau_k = \Phi^{-1} ( \hat P (y \leq k ) )$$
+
+- Then, for each categorical response, the scale factor is computed as:
+
+$$c = \left[ \sum_{k=1}^{C-1} \varphi\left( \tau_k \right) \right]^{-1}$$
+
+- $\mathbf{G}_L$ is then computed as:
+
+$$
+D = \mathrm{diag}\left( c_1, \dots, c_T \right)
+\qquad
+G_{L} = (D \otimes I) \, G_{O} \, (D \otimes I)
+$$
+
+- The residual latent variance is replaced such as the latent total variance is always 1 for each response $t$:
+
+$$
+R_{L,t} = I - \operatorname{diag}\left( Z_t \, G_{L,t} \, Z_t^\top \right)
+$$
+
+### Newton optimisation {#newton}
+
+Finally, $\beta_L$, $u_L$ and $\tau_1, \tau_2 \dots \tau_{K-1}$ are computed using a Newton optimization [@gianola_sire_1983; @foulley_prediction_1983]:
+
+::: {.algo-box}
+**1. Initialization**
+
+$$
+\beta = c\,\beta_O \ \text{(without intercept)}, \qquad
+u = c\,u_O, \qquad
+\tau \ \text{from DL}
+$$
+:::
+
+::: {.algo-arrow}
+↓
+:::
+
+::: {.algo-loop}
+<span class="algo-loop-label">↻ repeat until $\Delta \approx 0$</span>
+
+::: {.algo-box}
+**2. Derivation**
+
+$$
+v_i = \frac{\partial \log P_i}{\partial \eta_i}, \qquad
+g_k = \sum_i \frac{\partial \log P_i}{\partial \tau_k}
+$$
+
+$$
+W_{ii} = -\frac{\partial^2 \log P_i}{\partial \eta_i^2}, \qquad
+B_{ik} = -\frac{\partial^2 \log P_i}{\partial \eta_i \, \partial \tau_k}, \qquad
+T_{kk'} = -\sum_i \frac{\partial^2 \log P_i}{\partial \tau_k \, \partial \tau_{k'}}
+$$
+
+Gaussian traits: $v = R^{-1}(y - \eta)$, $W = R^{-1}$, $B = 0$
+:::
+
+::: {.algo-arrow}
+↓
+:::
+
+::: {.algo-box}
+**3. Solve**
+
+$$
+\begin{bmatrix}
+X^\top W X & X^\top W Z & X^\top B \\
+Z^\top W X & Z^\top W Z + G^{-1} & Z^\top B \\
+B^\top X & B^\top Z & T
+\end{bmatrix}
+\begin{bmatrix} \Delta\beta \\ \Delta u \\ \Delta\tau \end{bmatrix}
+=
+\begin{bmatrix} X^\top v \\ Z^\top v - G^{-1} u \\ g \end{bmatrix}
+$$
+:::
+
+::: {.algo-arrow}
+↓
+:::
+
+::: {.algo-box}
+**4. Update**
+
+$$
+(\beta, u, \tau) \leftarrow (\beta, u, \tau) + (\Delta\beta, \Delta u, \Delta\tau)
+$$
+:::
+:::
+
+<br>
+
+The EEV and PEV are then computed from the generalized mixed-model equation, as in the [HMME](#HMME).
 
 ## Akaike information criterion
 
