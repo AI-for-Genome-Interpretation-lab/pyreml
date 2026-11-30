@@ -32,7 +32,7 @@ model.fit()
 |------------|---------------------------------------------------------------------------------------------|
 | `data`     | One row per observation, wide format (one column per response variable).                    |
 | `response` | One response variable, or a list for a [multivariate](multivariate.qmd) model.              |
-| `categorial` | A variable or a list of variables from response, that will be analyzed as [binomial or ordinal](ordinal.qmd). They must be encoded as consecutive integer, starting from `1` (*e.g.* `1` and `2` for binomial).            |
+| `categorical` | A variable or a list of variables from response, that will be analyzed as [binomial or ordinal](ordinal.qmd). They must be encoded as consecutive integers starting from `0` or `1`.            |
 | `fixed`    | A patsy formula; the intercept is `"1"`. Applied per response.                              |
 | `random`   | A `Random` object or a list of them. See [variance structures](variance_structures.qmd) and [random regression](random_regression.qmd). |
 | `residual` | A `Residual` object; defaults to `iid`. See [variance structures](variance_structures.qmd). |

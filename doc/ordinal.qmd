@@ -31,10 +31,12 @@ P(y = k | \mathbf{X}, \mathbf{Z}) &= P(y \geq k | \mathbf{X}, \mathbf{Z}) - P(y 
 \end{aligned}
 $$
 
-For the binomial model, the probability to be exactly in the group `2` (*e.g.* defined as case, as opposed to the control `1`) is:
+If the user specifies categories ranging from $0$ to $K - 1$, then the thresholds labels are simply switched such as $\tau_{-1} = -\infty$ and $\tau_{K-1} = +\infty$, and the first estimated threshold is $\tau_0$.
+
+As an illutration, using this alternative convention and in the binomial model, the probability to be exactly in the group `1` (*e.g.* defined as case, as opposed to the control `0`) is:
 
 $$
-P(y = 2 | \mathbf{X}, \mathbf{Z}) = \Phi(\mathbf{X}\beta_L + \mathbf{Z}u_L - \mathbf{1}\tau_{1}).
+P(y = 1 | \mathbf{X}, \mathbf{Z}) = \Phi(\mathbf{X}\beta_L + \mathbf{Z}u_L - \mathbf{1}\tau_{0}).
 $$
 
 ## Approximations
