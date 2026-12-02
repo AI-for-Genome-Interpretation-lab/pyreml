@@ -490,77 +490,43 @@ $$
 
 ### Newton optimisation {#newton}
 
-The final parameters $\beta_L$, $u_L$ and $\tau_1, \tau_2 \dots \tau_{K-1}$ are computed using a Newton optimization [@gianola_sire_1983; @foulley_prediction_1983]:
+The final parameters $\beta_L$, $u_L$ and $\tau_1, \tau_2 \dots \tau_{K-1}$ are computed using a Newton optimization [@gianola_sire_1983; @foulley_prediction_1983], with $\eta = \mathbf{X}\beta_L + \mathbf{Z}u_L$ and $P_i = P(y_i = k_i | \eta_i, \tau)$:
 
-::: {.algo-box}
-**1. Initialization**
+1. **Initialization**
 
-$$
-\beta = c\,\beta_O \ \text{(without intercept)}, \qquad
-u = c\,u_O, \qquad
-\tau \ \text{from DL}
-$$
-:::
+  - $u_L = \mathbf{D}\,u_O$.
+  - $\beta_L = c\,\beta_O$ for the fixed effects of categorical responses, and $\beta_L = \beta_O$ for those of Gaussian responses.
+  - $\tau_k = \tilde\tau_k$, the empirical thresholds of the Dempster-Lerner step.
 
-::: {.algo-arrow}
-↓
-:::
+2. **Derivation**
 
-::: {.algo-loop}
-<span class="algo-loop-label">↻ repeat until $\Delta \approx 0$</span>
+All derivatives are computed for the categorical responses:
 
-::: {.algo-box}
-**2. Derivation**
+  - $v_i = \frac{\partial \log P_i}{\partial \eta_i}$
+  - $g_k = \sum_i \frac{\partial \log P_i}{\partial \tau_k}$
+  - $\mathbf{N}_{ii} = -\frac{\partial^2 \log P_i}{\partial \eta_i^2}$
+  - $\mathbf{B}_{ik} = -\frac{\partial^2 \log P_i}{\partial \eta_i \, \partial \tau_k}$
+  - $\mathbf{T}_{kk'} = -\sum_i \frac{\partial^2 \log P_i}{\partial \tau_k \, \partial \tau_{k'}}$
 
-$$
-v_i = \frac{\partial \log P_i}{\partial \eta_i}, \qquad
-g_k = \sum_i \frac{\partial \log P_i}{\partial \tau_k}
-$$
+For Gaussian responses: $v = \mathbf{R}_L^{-1}(y - \eta)$, $\mathbf{N} = \mathbf{R}_L^{-1}$ and $\mathbf{B} = \mathbf{0}$, so that $\mathbf{N}$ is block diagonal: the inverse of the Gaussian block of $\mathbf{R}_L$, and the diagonal $\mathbf{N}_{ii}$ for the categorical observations.
 
-$$
-W_{ii} = -\frac{\partial^2 \log P_i}{\partial \eta_i^2}, \qquad
-B_{ik} = -\frac{\partial^2 \log P_i}{\partial \eta_i \, \partial \tau_k}, \qquad
-T_{kk'} = -\sum_i \frac{\partial^2 \log P_i}{\partial \tau_k \, \partial \tau_{k'}}
-$$
+3. **Solve the generalized mixed model equations**
+    $$
+    \begin{bmatrix}
+    \mathbf{X}^\top \mathbf{N} \mathbf{X} & \mathbf{X}^\top \mathbf{N} \mathbf{Z} & \mathbf{X}^\top \mathbf{B} \\
+    \mathbf{Z}^\top \mathbf{N} \mathbf{X} & \mathbf{Z}^\top \mathbf{N} \mathbf{Z} + \mathbf{G}_L^{-1} & \mathbf{Z}^\top \mathbf{B} \\
+    \mathbf{B}^\top \mathbf{X} & \mathbf{B}^\top \mathbf{Z} & \mathbf{T}
+    \end{bmatrix}
+    \begin{bmatrix} \Delta\beta_L \\ \Delta u_L \\ \Delta\tau \end{bmatrix}
+    =
+    \begin{bmatrix} \mathbf{X}^\top v \\ \mathbf{Z}^\top v - \mathbf{G}_L^{-1} u_L \\ g \end{bmatrix}
+    $$
+4. **Update**
+    - $(\beta_L, u_L, \tau) \leftarrow (\beta_L, u_L, \tau) + (\Delta\beta_L, \Delta u_L, \Delta\tau)$.
+    - $\Delta$ is halved until the thresholds remain ordered and $\log p(y \mid \beta_L, u_L, \tau) - \frac{1}{2} u_L^\top \mathbf{G}_L^{-1} u_L$ increases.
 
-Gaussian traits: $v = R^{-1}(y - \eta)$, $W = R^{-1}$, $B = 0$
-:::
-
-::: {.algo-arrow}
-↓
-:::
-
-::: {.algo-box}
-**3. Solve**
-
-$$
-\begin{bmatrix}
-X^\top W X & X^\top W Z & X^\top B \\
-Z^\top W X & Z^\top W Z + G^{-1} & Z^\top B \\
-B^\top X & B^\top Z & T
-\end{bmatrix}
-\begin{bmatrix} \Delta\beta \\ \Delta u \\ \Delta\tau \end{bmatrix}
-=
-\begin{bmatrix} X^\top v \\ Z^\top v - G^{-1} u \\ g \end{bmatrix}
-$$
-:::
-
-::: {.algo-arrow}
-↓
-:::
-
-::: {.algo-box}
-**4. Update**
-
-$$
-(\beta, u, \tau) \leftarrow (\beta, u, \tau) + (\Delta\beta, \Delta u, \Delta\tau)
-$$
-:::
-:::
-
-<br>
-
-The EEV and PEV are then computed from the generalized mixed-model equation, as in the [HMME](#HMME).
+Steps 2 to 4 are repeated until $\Delta \approx 0$.
+The EEV and PEV are then computed from the generalized mixed model equation, as in the [HMME](#HMME).
 
 ## Akaike information criterion {#aic}
 
