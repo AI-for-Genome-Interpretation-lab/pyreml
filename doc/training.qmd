@@ -462,7 +462,7 @@ The random effects variance structure on the observed scale $\mathbf{G}_O$ is co
 - For each categorical response, empirical thresholds $\tilde\tau_k$ are computed from the raw class incidence and the probit link $\Phi^{-1}$:
 
 $$
-\tilde\tau_k = \Phi^{-1} ( \hat P (y \leq k ) )
+\tilde\tau_k = \Phi^{-1} ( \hat P (y \leq k ) ).
 $$
 
 - Then, for each categorical response, the scale factor is computed as:
@@ -471,7 +471,16 @@ $$
 c = \left[ \sum_{k=1}^{K-1} \varphi\left( \tilde\tau_k \right) \right]^{-1}
 $$
 
-- The observed $\mathbf{G}_O$ is converted to the latent one $\mathbf{G}_L$ using the diagonal matrix $\mathbf{D}$ such as $(\mathbf{D})_{ii}$ is the response scale factor $c$ for categorical responses, and $1$ for Gaussian responses:
+
+- The latent share $h^2_{L}$ of the categorical response $r$, originally the heritability but generalized to any random effect, is computed as:
+
+$$
+h^2_{L} = \frac{c^2}{n_r} \operatorname{tr}\left( \mathbf{Z}_r \mathbf{G}_O \mathbf{Z}_r^\top \right),
+$$
+
+with $\mathbf{Z}_r$ the rows of $\mathbf{Z}$ corresponding to the $n_r$ observations of response $r$.
+
+- The observed $\mathbf{G}_O$ is converted to the latent one $\mathbf{G}_L$ using the diagonal matrix $\mathbf{D}$ such as $(\mathbf{D})_{ii}$ is the response scale factor $c / \sqrt{1 - h^2_L}$ for categorical responses, and $1$ for Gaussian responses:
 
 $$
 \mathbf{G}_L = \mathbf{D} \mathbf{G}_O \mathbf{D}
@@ -495,7 +504,7 @@ The final parameters $\beta_L$, $u_L$ and $\tau_1, \tau_2 \dots \tau_{K-1}$ are 
 1. **Initialization**
 
   - $u_L = \mathbf{D}\,u_O$.
-  - $\beta_L = c\,\beta_O$ for the fixed effects of categorical responses, and $\beta_L = \beta_O$ for those of Gaussian responses.
+  - $\beta_L = c / \sqrt{1 - h^2_L}\,\beta_O$ for the fixed effects of categorical responses, and $\beta_L = \beta_O$ for those of Gaussian responses.
   - $\tau_k = \tilde\tau_k$, the empirical thresholds of the Dempster-Lerner step.
 
 2. **Derivation**
