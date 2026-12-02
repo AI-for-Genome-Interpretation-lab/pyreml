@@ -373,13 +373,13 @@ The analytical backward path is switched off when:
 ### Convergence criterion
 
 Convergence is declared when two successive evaluations of $-2\ell_{\text{REML}}$
-agree to within a tolerance $\tau$, the smallest difference in likelihood that
+agree to within a tolerance $\vartheta$, the smallest difference in likelihood that
 remains meaningful given both the numerical resolution of the evaluation and the
 scale on which likelihoods are compared:
 
 $$
-\tau = \min\left(
-  \tau_{\max},\;
+\vartheta = \min\left(
+  \vartheta_{\max},\;
   \lvert -2\ell_{\text{REML}} \rvert \cdot 10^{-\delta_\text{tot}}
 \right),
 \qquad
@@ -408,14 +408,14 @@ step is spent refining a decimal that carries no information.
 
 The digit budget is relative, but what makes a likelihood difference meaningful
 is absolute: two models separated by
-$\Delta$[AIC](#akaike-information-criterion) $= 2$ are considered
-distinguishable. The ceiling $\tau_{\max} = 0.02$, one hundredth of that scale,
-keeps the tolerance well below it. When the digit budget alone would push $\tau$
-past $\tau_{\max}$, the noise floor of the evaluation has reached the scale at
+$\Delta$[AIC](#aic) $= 2$ are considered
+distinguishable. The ceiling $\vartheta_{\max} = 0.02$, one hundredth of that scale,
+keeps the tolerance well below it. When the digit budget alone would push $\vartheta$
+past $\vartheta_{\max}$, the noise floor of the evaluation has reached the scale at
 which models are told apart: the fit is reported as degenerate, the tolerance is
-clamped to $\tau_{\max}$, and convergence is denied.
+clamped to $\vartheta_{\max}$, and convergence is denied.
 
-The tolerance $\tau$ and the digit budget $\delta_\text{tot}$, $\delta_e$,
+The tolerance $\vartheta$ and the digit budget $\delta_\text{tot}$, $\delta_e$,
 $\delta_{c}$, $\delta_{r}$ and $\delta_{\kappa}$ are returned in the
 [logs](building_models.qmd#logs), where degenerate cases can be diagnosed.
 
@@ -448,36 +448,49 @@ $\hat{\mathbf{u}}$.
 ## Binomial and ordinal traits {#ordinal}
 
 The ordinal responses are first considered as Gaussian, in a naive way: $y \sim \mathcal{N}(\mathbf{X}\beta_O, \mathbf{Z} \mathbf{G}_O \mathbf{Z}^\top + \mathbf{R}_O).$
+Then, the variances are converted to the latent scale using the Dempster-Lerner approximation.
+Finally, a Newton optimization estimates all parameters on the latent scale.
+
+The convention is that for a given trait, the levels range from $1$ to $K$.
+[pyreml]{.pyreml} accepts levels ranging from $0$ to $K-1$ as well, and manages the conversion between the two range internally.
+This section is explained using the basis "$1$ to $K$" convention.
 
 ### Dempster-Lerner variance conversion {#dl}
 
-The random effects variance structure on the observed scale $\mathbf{G}_O$ is converted to the latent scale $\mathbf{G}_L$ using the Dempster-Lerner approach [@dempster_heritability_1950; @gianola_heritability_1979].
+The random effects variance structure on the observed scale $\mathbf{G}_O$ is converted to the latent scale $\mathbf{G}_L$ using the Dempster-Lerner approach [@dempster_heritability_1950; @gianola_heritability_1979] with residual variance scaled to `1`.
 
-- For each categorical response, $\tau_k$ are computed from the raw class incidence and the probit link $\Phi^{-1}$:
+- For each categorical response, empirical thresholds $\tilde\tau_k$ are computed from the raw class incidence and the probit link $\Phi^{-1}$:
 
-$$\tau_k = \Phi^{-1} ( \hat P (y \leq k ) )$$
+$$
+\tilde\tau_k = \Phi^{-1} ( \hat P (y \leq k ) )
+$$
 
 - Then, for each categorical response, the scale factor is computed as:
 
-$$c = \left[ \sum_{k=1}^{C-1} \varphi\left( \tau_k \right) \right]^{-1}$$
-
-- $\mathbf{G}_L$ is then computed as:
-
 $$
-D = \mathrm{diag}\left( c_1, \dots, c_T \right)
-\qquad
-G_{L} = (D \otimes I) \, G_{O} \, (D \otimes I)
+c = \left[ \sum_{k=1}^{K-1} \varphi\left( \tilde\tau_k \right) \right]^{-1}
 $$
 
-- The residual latent variance is replaced such as the latent total variance is always 1 for each response $t$:
+- The observed $\mathbf{G}_O$ is converted to the latent one $\mathbf{G}_L$ using the diagonal matrix $\mathbf{D}$ such as $(\mathbf{D})_{ii}$ is the response scale factor $c$ for categorical responses, and $1$ for Gaussian responses:
 
 $$
-R_{L,t} = I - \operatorname{diag}\left( Z_t \, G_{L,t} \, Z_t^\top \right)
+\mathbf{G}_L = \mathbf{D} \mathbf{G}_O \mathbf{D}
+$$
+
+- The observed $\mathbf{R}_O$ is converted to the latent one $\mathbf{R}_L$ with the assumption that categorical responses are independent of any other residual and scaled to unit variance:
+
+$$
+\left(\mathbf{R}_L\right)_{ij} =
+\begin{cases}
+\left(\mathbf{R}_O\right)_{ij} & \text{if observations } i \text{ and } j \text{ both belong to Gaussian responses,} \\
+1 & \text{if } i = j \text{ belongs to a categorical response,} \\
+0 & \text{otherwise.}
+\end{cases}
 $$
 
 ### Newton optimisation {#newton}
 
-Finally, $\beta_L$, $u_L$ and $\tau_1, \tau_2 \dots \tau_{K-1}$ are computed using a Newton optimization [@gianola_sire_1983; @foulley_prediction_1983]:
+The final parameters $\beta_L$, $u_L$ and $\tau_1, \tau_2 \dots \tau_{K-1}$ are computed using a Newton optimization [@gianola_sire_1983; @foulley_prediction_1983]:
 
 ::: {.algo-box}
 **1. Initialization**
@@ -549,7 +562,7 @@ $$
 
 The EEV and PEV are then computed from the generalized mixed-model equation, as in the [HMME](#HMME).
 
-## Akaike information criterion
+## Akaike information criterion {#aic}
 
 Once the model is fitted, the Akaike information criterion (AIC) is computed in two different ways depending on
 whether it was performed by `OLS` or `HMME`/`REML`. The AIC is available as attribute `AIC` and

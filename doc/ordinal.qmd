@@ -42,9 +42,9 @@ $$
 ## Approximations
 
 The ordinal model is trained as described in the [training](training.qmd#ordinal) section.
-
 This approach is an approximation to the (restricted) maximum of likelihood solution of the ordinal mixed model.
-Furthermore, it does not preserve the residual variance structure $\mathbf{R}_O$.
+It does not preserve the residual variance structure $\mathbf{R}_O$ of the categorical responses, nor the covariance between them and the other responses.
+The [AIC](training.qmd#aic) of a model involving categorical responses considers the fit to a Gaussian model, which is inappropriate and should not be interpreted.
 The interest is to provide a shared approach to switch between Gaussian and categorical responses, and to combine them in [multivariate analysis](multivariate.qmd).
 
 ## Illustrative example
