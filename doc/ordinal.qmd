@@ -41,8 +41,8 @@ $$
 
 The ordinal model is trained as described in the [training](training.qmd#ordinal) section, using one of the 2 following approximations:
 
-- the [DL](training.qmd#dl) conversion, that consists in fitting the model to categorical responses taken as Gaussian and projecting the estimates on the latent scale in a final step,
 - the [Laplace](training.qmd#laplace) approximation of the restricted likelihood, which is computationnaly more expensive.
+- the [DL](training.qmd#dl) conversion, that consists in fitting the model to categorical responses taken as Gaussian and projecting the estimates on the latent scale in a final step,
 
 In both approaches, the residuals of the categorical responses is taken as independent of any other residual and scaled to unit variance.
 When fitting the model with DL, then the [AIC](training.qmd#aic) should not be interpreted.

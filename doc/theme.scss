@@ -27,37 +27,3 @@ $pyreml-blue: #3776AB;
   width: auto;
   max-width: none;
 }
-
-/*-- Newton --*/
-.algo-box {
-  border: 1px solid $border-color;
-  border-radius: 8px;
-  background: rgba($primary, 0.04);
-  padding: 0.6rem 1rem;
-  text-align: center;
-  p { margin-bottom: 0.3rem; }
-}
-
-.algo-arrow {
-  text-align: center;
-  font-size: 1.4rem;
-  line-height: 1.2;
-  margin: 0.2rem 0;
-}
-
-.algo-loop {
-  border: 2px dashed $primary;
-  border-radius: 10px;
-  padding: 1.6rem 1rem 1rem;
-  position: relative;
-}
-
-.algo-loop-label {
-  position: absolute;
-  top: -0.8rem;
-  right: 1rem;
-  background: $body-bg;
-  padding: 0 0.4rem;
-  color: $primary;
-  font-size: 1.2rem;
-}

@@ -27,9 +27,9 @@ This runs the full pipeline, calling this series of methods:
 REML and HMME are engaged whenever the model carries random effects, a residual variance structure,
 or several responses; otherwise the fitting process stops at the OLS step.
 
-For [ordinal traits](ordinal.qmd) specifically, the two following options are ruled by the `Laplace` argument of the `.fit()` method, that defaults to `True`:
+For [ordinal traits](ordinal.qmd) specifically, the two following options are ruled by the `laplace` argument of the `.fit()` method, that defaults to `True`:
 
-- When `.fit(Laplace = True)` and if categorical responses are specified, then the `.REML()` step is replaced by a `.Laplace()`, [Laplace approximation](#laplace).
+- When `.fit(laplace = True)` and if categorical responses are specified, then the `.REML()` step is replaced by a `.Laplace()`, [Laplace approximation](#laplace).
 
 - Otherwise, if categorical responses are specified then a `.DL()`, [Dempster-Lerner](#dl) (DL) final step converts the observed parameters of the categorical responses to the latent scale.
 
@@ -557,7 +557,7 @@ $$
 \mathbf{G}_L = \mathbf{D} \mathbf{G}_O \mathbf{D}
 $$
 
-A last Newton step then yields the final estimates for $\tau_1, \tau_2, \dots \tau_{K-1}$, $\beta_L$ and $u_L$.
+A last Newton optimisation then yields the final estimates for $\tau_1, \tau_2, \dots \tau_{K-1}$, $\beta_L$ and $u_L$.
 
 ### Laplace approximation {#laplace}
 
@@ -569,7 +569,7 @@ $$
 -2\ell_{\text{REML}} \approx &-2\ell_P
 + \log|\mathbf{R}_L|
 + \log|\mathbf{G}_L|
-+ (n - p) \log(2\pi) \\
++ (n_G - p - \kappa) \log(2\pi) \\
 &+ \log\left|
 \begin{matrix}
 \mathbf{X}^\top \mathbf{N} \mathbf{X} & \mathbf{X}^\top \mathbf{N} \mathbf{Z} & \mathbf{X}^\top \mathbf{B} \\
@@ -579,6 +579,8 @@ $$
 \right|.
 \end{align}
 $$
+
+with $n_G$ the number of Gaussian observations and $\kappa$ the total number of thresholds.
 
 Substituting the `.REML` step, `.Laplace` estimates $\mathbf{G}_L$ and the Gaussian bloc of $\mathbf{R}_L$ using the `model.opti_REML` optimizer.
 
