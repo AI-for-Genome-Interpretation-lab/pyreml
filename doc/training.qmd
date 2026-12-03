@@ -50,7 +50,7 @@ where the `float32` warm-up is not useful.
 - `"float"`: all three steps run in `float32`. Fastest, but all outputs
 are single-precision and in some cases the REML solver can go off-track badly.
 
-## Ordinary least square {ols}
+## Ordinary least square {#ols}
 
 The fixed effects are first estimated by ordinary least squares,
 
@@ -435,7 +435,7 @@ $\hat{\mathbf{u}}$.
 
 [pyreml]{.pyreml} offers two options to fit binomial and ordinal models, both based on a set of approximations.
 The first option consists in fitting a naive Gaussian model with REML, and to convert the categorical traits estimates to the latent scale using the Dempster-Lerner [@dempster_heritability_1950] trick.
-The second option replaces the REML step by a Laplace estimate of the maximum of likelihood of the ordinal model.
+The second option replaces the REML step by a Laplace approximation of the restricted likelihood of the ordinal model.
 Both options involve Newton optimisation steps.
 
 [pyreml]{.pyreml}'s convention is that for a given trait, the levels range from $1$ to $K$.
@@ -445,6 +445,17 @@ This section is explained using the basis "$1$ to $K$" convention.
 The index $L$ indicates that the entity ($\mathbf{G}_L$, $\mathbf{R}_L$, $\mathbf{u}_L$, $\mathbf{\beta}_L$) is expressed in the latent scale for the categorical responses, observed scale for the Gaussian ones.
 The index $O$ indicates that all responses are expressed on the observed scale.
 
+[pyreml]{.pyreml} assumes that the residuals of the categorical responses are independent of any other residual and scaled to unit variance, so that $\mathbf{R}_L$ is structured as:
+
+$$
+\left(\mathbf{R}_L\right)_{ij} =
+\begin{cases}
+\left(\mathbf{R}_O\right)_{ij} & \text{if observations } i \text{ and } j \text{ both belong to Gaussian responses,} \\
+1 & \text{if } i = j \text{ belongs to a categorical response,} \\
+0 & \text{otherwise.}
+\end{cases}
+$$
+
 ### Newton optimisation {#newton}
 
 The Newton optimisation computes the latent estimates and predictions [@gianola_sire_1983; @foulley_prediction_1983]:
@@ -453,17 +464,19 @@ The Newton optimisation computes the latent estimates and predictions [@gianola_
 - thresholds $\tau_1, \tau_2 \dots \tau_{K-1}$,
 - when applies, random effects $u_L$.
 
-In this section we will use $\eta = \mathbf{X}\beta_L + \mathbf{Z}u_L$ if random effects are present, $\eta = \mathbf{X}\beta_L$ otherwise;
-and $P_i = P(y_i = k_i | \eta_i, \tau).$
 The parameters must be initialized before entering the Newton loop.
 
-The loop is iterated until the penalized log-likelihood:
+In this section we will use $\eta = \mathbf{X}\beta_L + \mathbf{Z}u_L$ if random effects are present, $\eta = \mathbf{X}\beta_L$ otherwise;
+$P_i = P(y_i = k_i | \eta_i, \tau)$ for the categorical observations,
+and $e = y - \eta$ for the Gaussian observations, $0$ for the categorical ones.
+The loop is iterated until the penalized log-likelihood $-2 \ell_P$ varies by less than the [convergence criterion](#convergence-criterion) $\vartheta$ between two iterations:
 
 $$
-\ell_P = \sum_i \log P_i - \frac{1}{2} u_L^\top \mathbf{G}_L^{-1} u_L
+-2 \ell_P = -2 \sum_i \log P_i
++ e^\top \mathbf{R}_L^{-1} e
++ u_L^\top \mathbf{G}_L^{-1} u_L.
 $$
 
-varies by less than the [convergence criterion](#convergence-criterion) $\vartheta$ between two iterations.
 The EEV and PEV are then computed from the generalized mixed model equation, as with the [HMME](#hmme).
 
 1. **Derivation**
@@ -478,7 +491,7 @@ All derivatives are computed for the categorical responses:
 
 For Gaussian responses:
 
-- $v = \mathbf{R}_L^{-1}(y - \eta)$,
+- $v = \mathbf{R}_L^{-1}e$,
 - $\mathbf{N} = \mathbf{R}_L^{-1}$,
 - $\mathbf{B} = \mathbf{0}$,
   
@@ -526,18 +539,7 @@ $$
 and the model is solved using [REML](#reml) and [HMME](#hmme). 
 Then, the variances are converted to the latent scale using the Dempster-Lerner (DL) approximation [@dempster_heritability_1950; @gianola_heritability_1979] with residual variance scaled to `1`, and all parameters are converted to the latent scale with a [Newton](#newton) optimization.
 
-The observed $\mathbf{R}_O$ is converted to the latent one $\mathbf{R}_L$ with the assumption that categorical responses are independent of any other residual and scaled to unit variance:
-
-$$
-\left(\mathbf{R}_L\right)_{ij} =
-\begin{cases}
-\left(\mathbf{R}_O\right)_{ij} & \text{if observations } i \text{ and } j \text{ both belong to Gaussian responses,} \\
-1 & \text{if } i = j \text{ belongs to a categorical response,} \\
-0 & \text{otherwise.}
-\end{cases}
-$$
-
-Then, for each response $r$ individually:
+For each categorical response $r$ individually:
 
   - The thresholds $\hat\tau$ and fixed effects $\hat\beta$ are estimated by a preliminary [Newton](#newton) optimization with no random effects, the counterpart of the [OLS](#ols) step.
 
@@ -561,28 +563,35 @@ A last Newton step then yields the final estimates for $\tau_1, \tau_2, \dots \t
 
 ### Laplace approximation {#laplace}
 
-Alternatively, [pyreml]{.pyreml} offers the possiblity to use Laplace approximation of the (non-restricted) log-likelihood $\ell_{\text{ML}}$.
-Estimating $Pi$, $\hat u_L$ and $\mathbf{N}$ requires a full [Newton](#newton) optimisation at each evalution of $-2\ell_{\text{ML}}$:
+Alternatively, [pyreml]{.pyreml} offers the possibility to use Laplace approximation of $\ell_{\text{REML}}$.
+Estimating $\ell_P$, $\mathbf{N}$, $\mathbf{B}$ and $\mathbf{T}$ requires a full [Newton](#newton) optimisation at each evaluation of $-2\ell_{\text{REML}}$:
 
 $$
--2\ell_{\text{ML}} \approx -2 \log Pi
-+ \hat u_L^\top \mathbf{G}_L^{-1} \hat u_L 
-+ \log|\mathbf{G}_L| 
-+ \log\big| \mathbf{Z}^\top \mathbf{N} \mathbf{Z} 
-+ \mathbf{G}_L^{-1}\big|
+\begin{align}
+-2\ell_{\text{REML}} \approx &-2\ell_P
++ \log|\mathbf{R}_L|
++ \log|\mathbf{G}_L|
++ (n - p) \log(2\pi) \\
+&+ \log\left|
+\begin{matrix}
+\mathbf{X}^\top \mathbf{N} \mathbf{X} & \mathbf{X}^\top \mathbf{N} \mathbf{Z} & \mathbf{X}^\top \mathbf{B} \\
+\mathbf{Z}^\top \mathbf{N} \mathbf{X} & \mathbf{Z}^\top \mathbf{N} \mathbf{Z} + \mathbf{G}_L^{-1} & \mathbf{Z}^\top \mathbf{B} \\
+\mathbf{B}^\top \mathbf{X} & \mathbf{B}^\top \mathbf{Z} & \mathbf{T}
+\end{matrix}
+\right|.
+\end{align}
 $$
+
+Substituting the `.REML` step, `.Laplace` estimates $\mathbf{G}_L$ and the Gaussian bloc of $\mathbf{R}_L$ using the `model.opti_REML` optimizer.
 
 ## Akaike information criterion {#aic}
 
-Once the model is fitted, the Akaike information criterion (AIC) is computed in two different ways depending on
-whether it was performed by `OLS` or `HMME`/`REML`. The AIC is available as attribute `AIC` and
-the AIC method is recorded as `AIC_meth`. 
+Once the model is fitted, the Akaike information criterion (AIC) is computed in two different ways depending on whether it was performed by `OLS` or `HMME` / `REML`. The AIC is available as attribute `AIC` and the AIC method is recorded as `AIC_meth`. 
 
-These two AICs should not be compared with each other. AIC computed post-OLS
-is designed for the exploration of fixed effects with no variance structure, and
-AIC computed post REML/HMME is designed for the investigation of the variance
-structure with a fixed $\mathbf{X}$ (*i.e.* a fixed `formula` in the model
-specification).
+The AIC should not be interpreted when dealing with categorical responses using the [DL](#dl) approximation.
+
+These two AICs should not be compared with each other.
+AIC computed post-OLS is designed for the exploration of fixed effects with no variance structure, and AIC computed post REML/HMME is designed for the  investigation of the variance structure with a fixed $\mathbf{X}$ (*i.e.* a fixed `formula` in the model specification).
 
 AIC post OLS is computed using the likelihood, from the unbiased residual variance $\sigma^2_R$:
 
@@ -592,8 +601,7 @@ $$
 
 and AIC post REML/HMME is computed using the restricted likelihood ($-2\ell_{\text{REML}}$). 
 
-In both cases, AIC is obtained by the addition of twice the total number of parameters ($\beta$,
-and all independent variance parameters).
+In both cases, AIC is obtained by the addition of twice the total number of parameters ($\beta$, thresholds, and all independent variance parameters).
 
 ## Monitoring
 
