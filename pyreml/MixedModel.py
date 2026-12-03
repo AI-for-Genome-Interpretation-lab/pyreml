@@ -13,6 +13,7 @@ import time
 from .Optimizer import OptiMix
 from .GaussianComponents import Random, Residual
 from .Variance import Variance
+from .Latent import Latent
 from ._version import __version__
 
 
@@ -23,6 +24,7 @@ class MixedModel:
         cls,
         data: pd.DataFrame,
         response: str | list[str],
+        categorical: None | str | list[str] = None,
         fixed: str = "1",
         random: None | Random | list[Random] = None,
         residual: Residual | None = None,
@@ -33,6 +35,9 @@ class MixedModel:
     ):
 
         response = [response] if isinstance(response, str) else list(response)
+        categorical = [] if categorical is None else ([categorical] if isinstance(categorical, str) else list(categorical))
+        if not set(categorical) <= set(response):
+            raise ValueError(f"categorical must be a subset of response, got {categorical}")
         residual = Residual() if residual is None else residual
         random = [] if random is None else (random if isinstance(random, list) else [random])
 
@@ -66,6 +71,15 @@ class MixedModel:
 
         data = data.loc[keep].copy()
 
+        # categorical levels: consecutive integers from 0 or 1, recoded to 1..K
+        categorical_base = {}
+        for resp in categorical:
+            levels = np.sort(data[resp].dropna().unique())
+            if len(levels) < 2 or levels[0] not in (0, 1) or not np.array_equal(levels, np.arange(levels[0], levels[0] + len(levels))):
+                raise ValueError(f"categorical response {resp} must be coded as consecutive integers starting from 0 or 1, got {levels}")
+            categorical_base[resp] = int(levels[0])
+            data[resp] = data[resp] + 1 - categorical_base[resp]
+
         masks = [data[resp].notna().to_numpy() for resp in response]
 
         y = np.hstack(
@@ -85,6 +99,15 @@ class MixedModel:
         fixed_names = [fixed_names[i] for i in keep]
 
         X = block_diag(*[X_base[m] for m in masks])
+
+        # latent design: the thresholds take the role of the intercept
+        if categorical and "Intercept" not in fixed_names:
+            raise ValueError("categorical responses require an intercept in `fixed`")
+        no_intercept = [i for i, name in enumerate(fixed_names) if name != "Intercept"]
+        X_L = block_diag(*[
+            X_base[m][:, no_intercept] if resp in categorical else X_base[m]
+            for resp, m in zip(response, masks)
+        ])
 
         ## build Z and everything random related
         random_blocks = []
@@ -153,6 +176,7 @@ class MixedModel:
             Z = None
 
         X = torch.as_tensor(X, dtype=torch.double, device=device)
+        X_L = torch.as_tensor(X_L, dtype=torch.double, device=device)
         Z = torch.as_tensor(Z, dtype=torch.double, device=device) if Z is not None else None
         w_grid = torch.as_tensor(grid_res, dtype=torch.long, device=device)
         y = torch.as_tensor(y, dtype=torch.double, device=device).reshape(-1, 1)
@@ -198,9 +222,13 @@ class MixedModel:
         mm.w_grid = w_grid
         mm.response = response
         mm.fixed_names = fixed_names
+        mm.categorical = categorical
+        mm.categorical_base = categorical_base
+        mm.X_L = X_L
         mm.residual = residual
         mm.random = [rand for rand in random]
         mm.variance = variance
+        mm.latent = Latent(mm)
 
         variance.embed_residual(mm._Z, mm._X, mm.w_grid, residual)
 
@@ -419,6 +447,7 @@ class MixedModel:
     def fit(
         self,
         dtype: Literal["mixed", "float", "double"] = "mixed",
+        laplace: bool = True,
         verbose = True,
     ):
 
@@ -864,6 +893,25 @@ class MixedModel:
                 self.residuals = residuals
 
             self.compute_AIC(REML = True)
+
+    def Newton(self, random: bool = True, n_iter: int = 50, terminate: bool = False):
+        """Penalized mode of (beta_L, u_L, tau) at fixed G_L, R_L.
+        random=False: fixed-only (OLS counterpart, init + DL preliminary step).
+        Stores self.beta, self.uhat, self.tau, self.neg2logP.
+        terminate=True: EEV / PEV from the generalized MME, format_*, AIC."""
+
+    def Laplace(self, n_epoch: int = 10_000, criterion: float = None):
+        """Mirror of REML(): runs opti_REML with Laplace_loss, then format_variance."""
+
+    def Laplace_loss(self, return_everything: bool = False):
+        """Newton (warm start) then -2l_P + logdet R_L + logdet G_L + logdet C + const."""
+
+    def DL(self):
+        """After REML + HMME: per categorical response, Newton(random=False) -> c, h²_L,
+        rescale G_O -> G_L, then Newton(terminate=True)."""
+
+    def format_thresholds(self):
+        """self.thresholds from self.tau and the tau block of EEV."""
 
     def format_fixed(self):
         """
