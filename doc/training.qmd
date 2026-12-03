@@ -24,16 +24,14 @@ This runs the full pipeline, calling this series of methods:
 
 - `.HMME()`, [Henderson's mixed model equation](#hmme) (HMME) for the random-effect predictions.
 
-
 REML and HMME are engaged whenever the model carries random effects, a residual variance structure,
 or several responses; otherwise the fitting process stops at the OLS step.
 
-For [ordinal traits](ordinal.qmd) specifically, the two following options are ruled by the `Laplace` argument of the `.fit()` method, that defaults to `False`:
+For [ordinal traits](ordinal.qmd) specifically, the two following options are ruled by the `Laplace` argument of the `.fit()` method, that defaults to `True`:
 
-- When `.fit(Laplace = False)`, then a `.DL()`, [Dempster-Lerner](#dl) (DL) final step converts the observed parameters of the categorical responses to the latent scale.
+- When `.fit(Laplace = True)` and if categorical responses are specified, then the `.REML()` step is replaced by a `.Laplace()`, [Laplace approximation](#laplace).
 
-- When `.fit(Laplace = True)`, then the `.REML()` step is replaced by a `.Laplace()`, [Laplace approximation](#laplace).
-
+- Otherwise, if categorical responses are specified then a `.DL()`, [Dempster-Lerner](#dl) (DL) final step converts the observed parameters of the categorical responses to the latent scale.
 
 ### Numerical resolution
 
