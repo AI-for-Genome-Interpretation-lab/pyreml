@@ -1,3 +1,4 @@
+import copy
 import types
 from typing import Callable, Literal
 
@@ -10,7 +11,7 @@ import torch.nn as nn
 import math
 import time
 
-from .Optimizer import OptiMix
+from .Optimizer import OptiMix, MAX_DIGITS
 from .GaussianComponents import Random, Residual
 from .Variance import Variance
 from .Latent import Latent
@@ -225,6 +226,7 @@ class MixedModel:
         mm.categorical = categorical
         mm.categorical_base = categorical_base
         mm.X_L = X_L
+        mm.tau = None
         mm.residual = residual
         mm.random = [rand for rand in random]
         mm.variance = variance
@@ -478,6 +480,9 @@ class MixedModel:
 
         _log = []
 
+        if self.categorical:
+            dtype = "double"
+
         if dtype == "mixed" and not self.do_REML:
             dtype = "double"
 
@@ -491,7 +496,54 @@ class MixedModel:
             else:
                 raise ValueError(f'Allowed types are "mixed" (default), "double" and "float".')
         
-        if self.do_REML:
+        if self.categorical:
+            self.latent.laplace = laplace
+            t1 = t0
+
+            if laplace:
+                if self.do_REML:
+                    self.Laplace()
+                    t1 = time.time()
+                    _log.append({
+                        "step": "Laplace",
+                        "dtype": dtype,
+                        "time": t1 - t0,
+                        "convergence": self.opti_REML.converged,
+                        "Laplace -2logLik": self.opti_REML.loss[-1],
+                        "absolute tolerance": self.opti_REML.absolute_tolerance,
+                        "degenerate": self.opti_REML.degenerate,
+                        "n steps total": len(self.opti_REML.loss),
+                        "n steps adam": self.opti_REML.adam_total,
+                    })
+            else:
+                self.OLS(terminate = not self.do_REML)
+                if self.do_REML:
+                    self.REML()
+                    self.HMME()
+                    t1 = time.time()
+                    _log.append({
+                        "step": "REML (naive Gaussian)",
+                        "dtype": dtype,
+                        "time": t1 - t0,
+                        "convergence": self.opti_REML.converged,
+                        "REML -2logLik": self.opti_REML.loss[-1],
+                        "absolute tolerance": self.opti_REML.absolute_tolerance,
+                        "degenerate": self.opti_REML.degenerate,
+                        "n steps total": len(self.opti_REML.loss),
+                        "n steps adam": self.opti_REML.adam_total,
+                    })
+                self.DL()
+
+            if laplace:
+                self.Newton(terminate = True)
+            _log.append({
+                "step": "Newton" if laplace else "DL + Newton",
+                "dtype": dtype,
+                "time": time.time() - t1,
+                "penalized -2logLik": self.neg2logP,
+            })
+
+        elif self.do_REML:
 
             if dtype == "mixed":
             
@@ -894,24 +946,305 @@ class MixedModel:
 
             self.compute_AIC(REML = True)
 
+    def penalized(self, beta, uhat, tau, random):
+        """
+        -2 l_P at (beta_L, u_L, tau), with the Newton system LH delta = RH on
+        (beta_L, u_L, tau), or (beta_L, tau) when random is False. Also returns
+        logdet R_L, logdet G_L and eta. Differentiable in the variance parameters.
+        """
+        ic, lo, up, has_lo, has_up = self._threshold_index
+        n, p, kappa = self.n, self.X_L.shape[1], len(tau)
+        dt, dev = self._y.dtype, self.device
+
+        eta = self.X_L @ beta
+        if random:
+            Z = self._Z if self._Z is not None else self.variance.Zv(torch.eye(self.q, dtype=dt, device=dev))
+            eta = eta + Z @ uhat
+
+        # Gaussian observations: e = 0 on the categorical ones, where R_L is the identity
+        L_R = torch.linalg.cholesky(self.latent.residual)
+        Rinv = torch.cholesky_inverse(L_R)
+        logdet_R = 2.0 * torch.sum(torch.log(torch.diagonal(L_R)))
+        e = (self._y - eta).index_fill(0, ic, 0.0)
+        Rie = Rinv @ e
+
+        # categorical observations: P = Phi(a) - Phi(b), a = eta - tau_{k-1}, b = eta - tau_k
+        inf = torch.tensor(torch.inf, dtype=dt, device=dev)
+        a = torch.where(has_lo, eta[ic, 0] - tau[lo], inf)
+        b = torch.where(has_up, eta[ic, 0] - tau[up], -inf)
+        P = torch.where(
+            b > 0,
+            torch.special.ndtr(-b) - torch.special.ndtr(-a),
+            torch.special.ndtr(a) - torch.special.ndtr(b),
+        )
+        phi_a = torch.exp(-0.5 * a ** 2) / math.sqrt(2 * math.pi)
+        phi_b = torch.exp(-0.5 * b ** 2) / math.sqrt(2 * math.pi)
+        a_phi_a = torch.where(has_lo, a * phi_a, 0.0)
+        b_phi_b = torch.where(has_up, b * phi_b, 0.0)
+
+        d_eta = (phi_a - phi_b) / P                    # dlogP / deta
+        d_lo = -phi_a / P                              # dlogP / dtau_{k-1}
+        d_up = phi_b / P                               # dlogP / dtau_k
+        N_c = (a_phi_a - b_phi_b) / P + d_eta ** 2
+        B_lo = -a_phi_a / P + d_eta * d_lo
+        B_up = b_phi_b / P + d_eta * d_up
+
+        v = Rie.index_add(0, ic, d_eta[:, None])
+        N = Rinv.index_put((ic, ic), N_c)
+        B = (torch.zeros(n, kappa, dtype=dt, device=dev)
+             .index_put((ic, lo), B_lo, accumulate=True)
+             .index_put((ic, up), B_up, accumulate=True))
+        T = (torch.zeros(kappa, kappa, dtype=dt, device=dev)
+             .index_put((lo, lo), a_phi_a / P + d_lo ** 2, accumulate=True)
+             .index_put((up, up), -b_phi_b / P + d_up ** 2, accumulate=True)
+             .index_put((lo, up), d_lo * d_up, accumulate=True)
+             .index_put((up, lo), d_lo * d_up, accumulate=True))
+        g = (torch.zeros(kappa, dtype=dt, device=dev)
+             .index_add(0, lo, d_lo)
+             .index_add(0, up, d_up))
+
+        f = -2.0 * torch.sum(torch.log(P)) + torch.sum(e * Rie)
+
+        if random:
+            inv_logdets = [rand.varmeth_inv()() for rand in self.latent.random]
+            Ginv = torch.block_diag(*[gi for gi, _ in inv_logdets])
+            logdet_G = sum(ld for _, ld in inv_logdets)
+            Giu = Ginv @ uhat
+            f = f + torch.sum(uhat * Giu)
+            W = torch.cat([self.X_L, Z], dim=1)
+            WtNW = W.T @ N @ W + torch.block_diag(torch.zeros(p, p, dtype=dt, device=dev), Ginv)
+            Wtv = W.T @ v - torch.cat([torch.zeros(p, 1, dtype=dt, device=dev), Giu])
+        else:
+            logdet_G = 0.0
+            W = self.X_L
+            WtNW = W.T @ N @ W
+            Wtv = W.T @ v
+
+        WtB = W.T @ B
+        LH = torch.cat([
+            torch.cat([WtNW, WtB], dim=1),
+            torch.cat([WtB.T, T], dim=1),
+        ], dim=0)
+        RH = torch.cat([Wtv, g[:, None]], dim=0)
+
+        return f, LH, RH, logdet_R, logdet_G, eta
+
     def Newton(self, random: bool = True, n_iter: int = 50, terminate: bool = False):
-        """Penalized mode of (beta_L, u_L, tau) at fixed G_L, R_L.
+        """
+        Penalized mode of (beta_L, u_L, tau) at fixed G_L, R_L, with step-halving.
         random=False: fixed-only (OLS counterpart, init + DL preliminary step).
-        Stores self.beta, self.uhat, self.tau, self.neg2logP.
-        terminate=True: EEV / PEV from the generalized MME, format_*, AIC."""
+        Stores self.beta_L, self.uhat_L, self.tau, self.neg2logP.
+        terminate=True: EEV / PEV from the generalized MME, latent tables, AIC.
+        """
+        random = random and self.q > 0
+        p, q = self.X_L.shape[1], (self.q if random else 0)
+        dt, dev = self._y.dtype, self.device
+
+        with torch.no_grad():
+
+            if self.tau is None:
+                # thresholds from the marginal frequencies: tau_k = Phi^-1(P(y <= k))
+                cat = self.latent.categorical_obs
+                ic = torch.where(cat)[0]
+                resp = (self.w_grid // self.residual.L)[ic]
+                k = self._y[ic, 0].long()
+                offset = torch.zeros_like(k)
+                K = torch.zeros_like(k)
+                taus = []
+                self._n_thresholds = []
+                for name in self.categorical:
+                    obs = resp == self.response.index(name)
+                    K_r = int(k[obs].max())
+                    offset[obs] = sum(self._n_thresholds)
+                    K[obs] = K_r
+                    counts = torch.bincount(k[obs], minlength=K_r + 1)[1:].to(dt)
+                    taus.append(torch.special.ndtri(counts.cumsum(0)[:-1] / counts.sum()))
+                    self._n_thresholds.append(K_r - 1)
+                kappa = sum(self._n_thresholds)
+                self._threshold_index = (
+                    ic,
+                    (offset + k - 2).clamp(min=0),          # tau_{k-1}, absent when k = 1
+                    (offset + k - 1).clamp(max=kappa - 1),  # tau_k, absent when k = K
+                    k > 1,
+                    k < K,
+                )
+                self.tau = torch.cat(taus)
+                self.beta_L = torch.zeros(p, 1, dtype=dt, device=dev)
+                self.uhat_L = torch.zeros(self.q, 1, dtype=dt, device=dev)
+
+            f, LH, RH, _, _, eta = self.penalized(self.beta_L, self.uhat_L, self.tau, random)
+
+            for _ in range(n_iter):
+                delta = torch.linalg.solve(LH, RH)
+                for _ in range(30):
+                    beta = self.beta_L + delta[:p]
+                    uhat = self.uhat_L + delta[p:p + q] if random else self.uhat_L
+                    tau = self.tau + delta[p + q:, 0]
+                    new = self.penalized(beta, uhat, tau, random)
+                    if new[0] <= f:
+                        break
+                    delta = delta / 2
+                else:
+                    break   # no step decreases -2l_P: numerical optimum
+
+                self.beta_L, self.uhat_L, self.tau = beta, uhat, tau
+                converged = f - new[0] <= abs(new[0]) * 10.0 ** -MAX_DIGITS
+                f, LH, RH, _, _, eta = new
+                if converged:
+                    break
+
+            self.neg2logP = float(f)
+
+            if not terminate:
+                return
+
+            C = torch.cholesky_inverse(torch.linalg.cholesky(0.5 * (LH + LH.T)))
+            self.C_L = C
+            se = torch.sqrt(torch.diagonal(C))
+
+            beta = self.beta_L.flatten()
+            terms = [
+                (resp, term)
+                for resp in self.response
+                for term in self.fixed_names
+                if not (resp in self.categorical and term == "Intercept")
+            ]
+            estimates = pd.DataFrame({
+                "response": [r for r, _ in terms],
+                "term": [t for _, t in terms],
+                "estimate": beta.tolist(),
+                "SE": se[:p].tolist(),
+                "t": (beta / se[:p]).tolist(),
+            })
+
+            if self.latent.passthrough:
+                self.estimates = estimates
+                self.EEV = C[:p, :p].clone()
+                residuals = (self._y - eta).flatten().masked_fill(self.latent.categorical_obs, torch.nan)
+                self.residual.format_residuals(residuals, self.w_grid)
+            else:
+                self.latent._estimates = estimates
+
+            offset = p
+            for rand in (self.latent.random if random else []):
+                size = rand.k * rand.c * rand.L
+                idx = slice(offset, offset + size)
+                rand.format_pred(self.uhat_L[offset - p: offset - p + size], C[idx, idx].clone())
+                offset += size
+
+            self.format_thresholds()
+
+            if self.latent.laplace:
+                self.neg2loglik = float(self.Laplace_loss())
+                self.AIC_meth = "Laplace"
+                self.df_beta = p + len(self.tau)
+                self.df_var = sum(c.n_params for c in self.random) + self.residual.n_params
+                self.n_params = self.df_beta + self.df_var
+                self.AIC = self.neg2loglik + 2 * self.n_params
 
     def Laplace(self, n_epoch: int = 10_000, criterion: float = None):
-        """Mirror of REML(): runs opti_REML with Laplace_loss, then format_variance."""
+        """
+        Laplace approximation of the restricted likelihood, substituting REML():
+        the variance parameters are driven by opti_REML on Laplace_loss.
+        """
+        self.opti_REML = OptiMix(
+            params = self.params,
+            compute_loss = self.Laplace_loss,
+        )
+        self.opti_REML.run(
+            n_epoch = n_epoch,
+            criterion = criterion,
+        )
+
+        for rand in self.random:
+            rand.format_variance()
+        self.residual.format_variance()
 
     def Laplace_loss(self, return_everything: bool = False):
-        """Newton (warm start) then -2l_P + logdet R_L + logdet G_L + logdet C + const."""
+        """
+        -2 l_REML ~ -2 l_P + logdet R_L + logdet G_L + logdet C + const, at the
+        Newton mode (warm start). The mode is held fixed in the gradient: exact
+        for -2 l_P (envelope theorem), approximate for logdet C, whose N, B, T
+        depend on the mode.
+        """
+        random = self.q > 0
+        self.Newton(random = random)
+
+        f, LH, _, logdet_R, logdet_G, _ = self.penalized(self.beta_L, self.uhat_L, self.tau, random)
+        L = torch.linalg.cholesky(0.5 * (LH + LH.T))
+        logdet_C = 2.0 * torch.sum(torch.log(torch.diagonal(L)))
+
+        n_G = int((~self.latent.categorical_obs).sum())
+        const = (n_G - self.X_L.shape[1] - len(self.tau)) * math.log(2 * math.pi)
+
+        loss = f + logdet_R + logdet_G + logdet_C + const
+        if not return_everything:
+            return loss
+        return loss, logdet_R + logdet_G, f, logdet_C, const, L
 
     def DL(self):
-        """After REML + HMME: per categorical response, Newton(random=False) -> c, h²_L,
-        rescale G_O -> G_L, then Newton(terminate=True)."""
+        """
+        Dempster-Lerner conversion, after REML + HMME on the naive Gaussian model:
+        per categorical response, a fixed-only Newton gives the scale factor c and
+        the latent share h2_L, G_O is rescaled to G_L = D G_O D on copies of the
+        random effects (model.latent.random), then a last Newton gives the
+        latent estimates and predictions.
+        """
+        if any(rand.left_hand == "fa" for rand in self.random):
+            raise NotImplementedError("DL does not support left_hand='fa'")
+
+        self.Newton(random = False)
+
+        with torch.no_grad():
+            resp = self.w_grid // self.residual.L
+            eta = self.X_L @ self.beta_L
+
+            G, _ = self.varmeth()
+            if G is None:
+                ZGZ = torch.zeros(self.n, dtype=self._y.dtype, device=self.device)
+            else:
+                Z = self._Z if self._Z is not None else self.variance.Zv(
+                    torch.eye(self.q, dtype=self._y.dtype, device=self.device))
+                ZGZ = torch.sum((Z @ G) * Z, dim=1)    # diag(Z G_O Z')
+
+            d = np.ones(len(self.response))
+            offset = 0
+            for name, n_thr in zip(self.categorical, self._n_thresholds):
+                r = self.response.index(name)
+                obs = resp == r
+                tau = self.tau[offset: offset + n_thr]
+                offset += n_thr
+                dens = torch.sum(torch.exp(-0.5 * (tau[None, :] - eta[obs]) ** 2), dim=1) / math.sqrt(2 * math.pi)
+                c = float(torch.mean(dens ** 2)) ** -0.5
+                h2 = c ** 2 * float(torch.mean(ZGZ[obs]))
+                d[r] = c / math.sqrt(1.0 - h2)
+
+        latent = []
+        for rand in self.random:
+            lat = copy.copy(rand)
+            lat.scale = rand.scale * d
+            lat.uhat = rand.uhat.clone()
+            latent.append(lat)
+        self.latent._random = latent
+
+        self.Newton(terminate = True)
 
     def format_thresholds(self):
-        """self.thresholds from self.tau and the tau block of EEV."""
+        """model.latent.thresholds from self.tau and the tau block of C_L, labelled with the user's levels."""
+        kappa = len(self.tau)
+        tau = self.tau.tolist()
+        se = torch.sqrt(torch.diagonal(self.C_L)[-kappa:]).tolist()
+
+        rows = []
+        offset = 0
+        for name, n_thr in zip(self.categorical, self._n_thresholds):
+            base = self.categorical_base[name]
+            rows += [(name, base + j, tau[offset + j], se[offset + j]) for j in range(n_thr)]
+            offset += n_thr
+
+        self.latent.thresholds = pd.DataFrame(
+            rows, columns=["response", "threshold", "estimate", "SE"]
+        )
 
     def format_fixed(self):
         """

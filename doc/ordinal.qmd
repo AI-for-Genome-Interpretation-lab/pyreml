@@ -49,6 +49,68 @@ When fitting the model with DL, then the [AIC](training.qmd#aic) should not be i
 
 ## Illustrative example
 
+The flexuosity is a categorical trait used in tree breeding to describe the quality of the stem for wood production [@keiding_assessment_1965].
+
+::: {.scroll-cell}
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import norm
+from pyreml import (
+    MixedModel,
+    Random,
+    A_pedigree,
+    prepare_pedigree,
+    larix as df
+)
+
+# 2003 is the campaign where all 5 flexuosity scores are observed
+df = df[df["year"] == 2003].copy()
+
+# compute kinship
+ped = prepare_pedigree(df[["ID", "DAM", "SIRE"]])
+A   = A_pedigree(ped)
+
+model = MixedModel.from_dataframe(
+    data        = df,
+    response    = "flexuosity",
+    categorical = "flexuosity",
+    fixed       = "1",
+    random      = Random(
+        unit         = "ID",
+        right_hand   = "str",
+        covariance   = A,
+        matrix_index = ped["id"].tolist(),
+    ),
+).fit()
+
+# thresholds and breeding values on the latent scale
+tau = model.latent.thresholds["estimate"].to_numpy()
+u   = model.latent.random[0].table["prediction"].to_numpy()
+
+# P(y = k | u), with eta = u as the intercept is carried by the thresholds
+x = np.linspace(u.min(), u.max(), 100)
+tau = np.array([-np.inf, *tau, np.inf])
+P_sup = norm.cdf(x[:, None] - tau)   # P(y >= k | u)
+P = P_sup[:, :-1] - P_sup[:, 1:]     # P(y = k | u)
+
+colors = ["#2a78d6", "#eb6834", "#1baf7a", "#e87ba4", "#eda100"]
+
+fig, ax = plt.subplots(figsize=(9, 4.5))
+for k, c in enumerate(colors):
+    ax.plot(x, P[:, k], color=c, lw=2, label=f"{k + 1}")
+ax.legend(title="flexuosity", frameon=False)
+ax.set(xlabel="BLUP", ylabel="P(y = k | BLUP)")
+ax.spines[["top", "right"]].set_visible(False)
+fig.tight_layout()
+plt.show()
+```
+:::
+
+In this example, the model allow the prediction of pedigree-based BLUPs, and the BLUPs can be translated into the probability to belong to one of the 5 categories (1 is a very flexuous stem, 5 is a very straight tree) as illustrated in the following figure.
+
+![](img/ordinal.png){fig-align="center"}
+
 
 
 
