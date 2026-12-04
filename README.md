@@ -63,26 +63,12 @@ The philosophy behind this parameterization is to provide a simple, flexible and
 - random regression and random factors,
 - heteroscedasticity from a user-defined specification.
 
-### Factor-analytic
+### Pure prediction
 
-Large and dense $\mathbf{\Sigma_a}$ can be approximated by the direct estimation of their principal components, using the Factor-analytic (FA) approach:
-
-$$
-\mathbf{\Sigma_a} = \mathbf{Q_a}\mathbf{\Lambda_a}\mathbf{Q_a}^\top
-+ \mathbf{\Psi_a},
-$$
-
-with:
-
-- $\mathbf{Q_a}$ the principal axes,
-- $\mathbf{\Lambda_a}$ the equivalent of eigen-value associated with each axis,
-- $\mathbf{\Psi_a}$ the specificity, *i.e.* a diagonal matrix with the remaining variance.
-
-The first goal of the FA model is to reduce the number of parameters to estimate.
-On the other hand, the direct inference on the latent factorial structure can also be seen as a data-mining tool:
+**pyreml** enables prediction of unobserved levels of a structured random effect, for instance genomic prediction, or geospatial predictions:
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/ai-for-genome-interpretation-lab/pyreml/main/doc/img/fa.png" alt="FA" width="800">
+  <img src="https://raw.githubusercontent.com/ai-for-genome-interpretation-lab/pyreml/main/doc/img/kriging.png" alt="Kriging" width="400">
 </div>
 
 ### Categorical responses
@@ -106,12 +92,26 @@ This generalized mixed model hence aims at modeling the probability of belonging
   <img src="https://raw.githubusercontent.com/ai-for-genome-interpretation-lab/pyreml/main/doc/img/ordinal.png" alt="Ordinal" width="600">
 </div>
 
-### Pure prediction
+### Factor-analytic
 
-**pyreml** enables prediction of unobserved levels of a structured random effect, for instance genomic prediction, or geospatial predictions:
+Large and dense $\mathbf{\Sigma_a}$ can be approximated by the direct estimation of their principal components, using the Factor-analytic (FA) approach:
+
+$$
+\mathbf{\Sigma_a} = \mathbf{Q_a}\mathbf{\Lambda_a}\mathbf{Q_a}^\top
++ \mathbf{\Psi_a},
+$$
+
+with:
+
+- $\mathbf{Q_a}$ the principal axes,
+- $\mathbf{\Lambda_a}$ the equivalent of eigen-value associated with each axis,
+- $\mathbf{\Psi_a}$ the specificity, *i.e.* a diagonal matrix with the remaining variance.
+
+The first goal of the FA model is to reduce the number of parameters to estimate.
+On the other hand, the direct inference on the latent factorial structure can also be seen as a data-mining tool:
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/ai-for-genome-interpretation-lab/pyreml/main/doc/img/kriging.png" alt="Kriging" width="400">
+  <img src="https://raw.githubusercontent.com/ai-for-genome-interpretation-lab/pyreml/main/doc/img/fa.png" alt="FA" width="800">
 </div>
 
 ## Illustrative example
