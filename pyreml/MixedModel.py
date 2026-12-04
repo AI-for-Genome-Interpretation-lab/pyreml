@@ -503,8 +503,9 @@ class MixedModel:
 
         def predict():
             if use_laplace:
-                self.Newton(terminate = True)
-                return {"convergence": self.newton_converged, "Laplace loss": self.neg2loglik}
+                self.marginal()
+                self.Newton(terminate = True, location = False)
+                return {"convergence": self.marginal_converged and self.newton_converged, "Laplace loss": self.neg2loglik}
             self.HMME()
             if self.categorical:
                 self.DL()
@@ -526,7 +527,7 @@ class MixedModel:
                 "n steps adam": self.opti_REML.adam_total,
             }
 
-        predict_name = "Newton" if use_laplace else ("HMME + DL" if self.categorical else "HMME")
+        predict_name = "marginal + Newton" if use_laplace else ("HMME + DL" if self.categorical else "HMME")
 
         if self.do_REML:
 
@@ -596,12 +597,13 @@ class MixedModel:
                 })
 
         elif use_laplace:
-            self.Newton(terminate = True)
+            self.marginal()
+            self.Newton(terminate = True, location = False)
             _log.append({
-                "step": "Newton",
+                "step": "marginal + Newton",
                 "dtype": dtype,
                 "time": time.time() - t0,
-                "convergence": self.newton_converged,
+                "convergence": self.marginal_converged and self.newton_converged,
                 "Laplace loss": self.neg2loglik,
             })
 
@@ -949,7 +951,7 @@ class MixedModel:
             b > 0,
             torch.special.ndtr(-b) - torch.special.ndtr(-a),
             torch.special.ndtr(a) - torch.special.ndtr(b),
-        )
+        ).clamp_min(torch.finfo(dt).tiny)   # far in the tails, P underflows to 0
         phi_a = torch.exp(-0.5 * a ** 2) / math.sqrt(2 * math.pi)
         phi_b = torch.exp(-0.5 * b ** 2) / math.sqrt(2 * math.pi)
         a_phi_a = torch.where(has_lo, a * phi_a, 0.0)
@@ -958,7 +960,7 @@ class MixedModel:
         d_eta = (phi_a - phi_b) / P                    # dlogP / deta
         d_lo = -phi_a / P                              # dlogP / dtau_{k-1}
         d_up = phi_b / P                               # dlogP / dtau_k
-        N_c = (a_phi_a - b_phi_b) / P + d_eta ** 2
+        N_c = ((a_phi_a - b_phi_b) / P + d_eta ** 2).clamp_min(0.0)   # >= 0 in theory, rounding aside
         B_lo = -a_phi_a / P + d_eta * d_lo
         B_up = b_phi_b / P + d_eta * d_up
 
@@ -1002,14 +1004,31 @@ class MixedModel:
 
         return f, LH, RH, logdet_R, logdet_G, eta
 
-    def Newton(self, random: bool = True, n_iter: int = 100, terminate: bool = False):
+    def resolution(self, L):
+        """
+        Digits of -2 l_P that survive the numerical evaluation, from the Cholesky
+        factor L of the Newton system: the REML digit budget (machine, roundoff,
+        conditioning), without the absolute ceiling.
+        """
+        dt = L.dtype
+        diag = torch.diagonal(L).abs()
+        return min(
+            -math.log10(torch.finfo(dt).eps)
+            - math.log10(math.sqrt(L.shape[0]))
+            - 2.0 * math.log10(float(diag.max() / diag.min().clamp_min(torch.finfo(dt).tiny))),
+            MAX_DIGITS,
+        )
+
+    def Newton(self, random: bool = True, n_iter: int = 100, terminate: bool = False, location: bool = True):
         """
         Penalized mode of (beta_L, u_L, tau) at fixed G_L, R_L, with step-halving.
         random=False: fixed-only (OLS counterpart, init + DL preliminary step).
+        location=False: u_L only, at fixed (beta_L, tau) (see marginal).
         Stores self.beta_L, self.uhat_L, self.tau, self.neg2logP.
         terminate=True: EEV / PEV from the generalized MME, latent tables, AIC.
         """
         random = random and self.q > 0
+        location = location or not random
         p, q = self.X_L.shape[1], (self.q if random else 0)
         dt, dev = self._y.dtype, self.device
 
@@ -1053,8 +1072,14 @@ class MixedModel:
             # pins the mode to sqrt(eps), and the quadratic step brings it to eps
             self.newton_converged = False
             for _ in range(n_iter):
-                L = torch.linalg.cholesky(0.5 * (LH + LH.T))
-                delta = torch.cholesky_solve(RH, L)
+                if location:
+                    L = torch.linalg.cholesky(0.5 * (LH + LH.T))
+                    delta = torch.cholesky_solve(RH, L)
+                else:
+                    H = LH[p:p + q, p:p + q]
+                    L = torch.linalg.cholesky(0.5 * (H + H.T))
+                    delta = torch.zeros_like(RH)
+                    delta[p:p + q] = torch.cholesky_solve(RH[p:p + q], L)
                 polish = self.newton_converged
                 for _ in range(30):
                     beta = self.beta_L + delta[:p]
@@ -1068,14 +1093,7 @@ class MixedModel:
                     self.newton_converged = True   # no step decreases -2l_P: numerical optimum
                     break
 
-                diag = torch.diagonal(L).abs()
-                digits = min(
-                    -math.log10(torch.finfo(dt).eps)                              # machine
-                    - math.log10(math.sqrt(L.shape[0]))                            # roundoff
-                    - 2.0 * math.log10(float(diag.max() / diag.min().clamp_min(torch.finfo(dt).tiny))),  # conditioning
-                    MAX_DIGITS,
-                )
-                converged = f - new[0] <= abs(new[0]) * 10.0 ** -digits
+                converged = f - new[0] <= abs(new[0]) * 10.0 ** -self.resolution(L)
 
                 self.beta_L, self.uhat_L, self.tau = beta, uhat, tau
                 f, LH, RH, _, _, eta = new
@@ -1125,7 +1143,11 @@ class MixedModel:
             self.format_thresholds()
 
             if self.latent.laplace:
+                # the restricted likelihood sits at the joint mode, which
+                # Laplace_loss restores: the reported solution is kept aside
+                solution = (self.beta_L, self.uhat_L, self.tau)
                 self.neg2loglik = float(self.Laplace_loss())
+                self.beta_L, self.uhat_L, self.tau = solution
                 self.AIC_meth = "Laplace"
                 self.df_beta = p + len(self.tau)
                 # the residual counts on the Gaussian responses only: the categorical ones are fixed
@@ -1145,6 +1167,74 @@ class MixedModel:
                 self.df_var = sum(c.n_params for c in self.random) + df_res
                 self.n_params = self.df_beta + self.df_var
                 self.AIC = self.neg2loglik + 2 * self.n_params
+
+    def marginal(self, n_iter: int = 100):
+        """
+        (beta_L, tau) maximizing the Laplace marginal likelihood at fixed
+        variances, p_v = l_P - 1/2 logdet H_uu with u_L at its conditional mode
+        (Lee & Nelder): the joint mode of l_P alone attenuates the location
+        parameters of categorical responses. Newton steps on (beta_L, tau) with
+        the exact gradient of p_v and the Schur complement of the Newton system,
+        step-halving on -2 p_v, stopped at its numerical resolution plus one last
+        step. Identical to the joint mode for Gaussian responses.
+        """
+        if not self.q:
+            self.Newton()
+            self.marginal_converged = self.newton_converged
+            return
+
+        p, q = self.X_L.shape[1], self.q
+        rows = torch.cat([torch.arange(p), torch.arange(p + q, p + q + len(self.tau))]).to(self.device)
+
+        def evaluate(beta, tau):
+            """-2 p_v at (beta, tau), its ascent direction and the Schur complement."""
+            self.beta_L, self.tau = beta, tau
+            self.Newton(location = False)
+
+            # u through one differentiable Newton step: the derivative of the
+            # conditional mode in (beta, tau) (implicit function theorem)
+            b = beta.clone().requires_grad_(True)
+            t = tau.clone().requires_grad_(True)
+            with torch.enable_grad():
+                _, LH, RH, _, _, _ = self.penalized(b, self.uhat_L, t, True)
+                uhat = self.uhat_L + torch.linalg.solve(LH[p:p + q, p:p + q], RH[p:p + q])
+                f, LH, RH, _, _, _ = self.penalized(b, uhat, t, True)
+                L = torch.linalg.cholesky(0.5 * (LH[p:p + q, p:p + q] + LH[p:p + q, p:p + q].T))
+                logdet = 2.0 * torch.sum(torch.log(torch.diagonal(L)))
+                g_b, g_t = torch.autograd.grad(logdet, (b, t), allow_unused = True)
+            g_t = torch.zeros_like(tau) if g_t is None else g_t
+
+            LH, RH, L = LH.detach(), RH.detach(), L.detach()
+            B = LH[rows][:, p:p + q]
+            S = LH[rows][:, rows] - B @ torch.cholesky_solve(B.T, L)
+            ascent = RH[rows] - 0.5 * torch.cat([g_b, g_t[:, None]])
+            return float(f + logdet), S, ascent
+
+        with torch.no_grad():
+            obj, S, ascent = evaluate(self.beta_L, self.tau)
+
+            self.marginal_converged = False
+            for _ in range(n_iter):
+                L = torch.linalg.cholesky(0.5 * (S + S.T))
+                delta = torch.cholesky_solve(ascent, L)
+                polish = self.marginal_converged
+                start = (self.beta_L, self.uhat_L, self.tau)
+                for _ in range(30):
+                    new = evaluate(start[0] + delta[:p], start[2] + delta[p:, 0])
+                    if polish or new[0] <= obj:
+                        break
+                    self.uhat_L = start[1]
+                    delta = delta / 2
+                else:
+                    self.beta_L, self.uhat_L, self.tau = start
+                    self.marginal_converged = True   # no step decreases -2 p_v: numerical optimum
+                    break
+
+                converged = obj - new[0] <= abs(new[0]) * 10.0 ** -self.resolution(L)
+                obj, S, ascent = new
+                if polish:
+                    break
+                self.marginal_converged = bool(converged)
 
     def Laplace(self, n_epoch: int = 10_000, criterion: float = None):
         """

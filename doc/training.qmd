@@ -597,6 +597,15 @@ with $n_G$ the number of Gaussian observations and $\kappa$ the total number of 
 Substituting the `.REML` step, `.Laplace` estimates $\mathbf{G}_L$ and the Gaussian block of $\mathbf{R}_L$ using the `model.opti_REML` optimizer.
 Each evaluation starts its Newton optimisation from the solution of the previous one, and the gradient accounts for the dependency of $\mathbf{N}$, $\mathbf{B}$ and $\mathbf{T}$ on that solution.
 
+Once the variances are estimated, the thresholds and fixed effects are those maximizing the Laplace approximation of the marginal likelihood at fixed variances [@lee_hierarchical_1996],
+
+$$
+p_v = \ell_P - \tfrac{1}{2} \log\left|\mathbf{Z}^\top \mathbf{N} \mathbf{Z} + \mathbf{G}_L^{-1}\right|,
+$$
+
+with $u_L$ at its mode given $\beta_L$ and $\tau$.
+The joint mode of $\ell_P$ alone attenuates them for categorical responses; for Gaussian responses, both coincide.
+
 ## Akaike information criterion {#aic}
 
 Once the model is fitted, the Akaike information criterion (AIC) is computed in two different ways depending on whether it was performed by `OLS` or `HMME` / `REML`. The AIC is available as attribute `AIC` and the AIC method is recorded as `AIC_meth`. 
