@@ -113,6 +113,19 @@ After `.fit()` (see [training](training.qmd#the-fit-method)), the estimates are 
 | `model.AIC`                | Akaike information criterion [AIC](training.qmd#aic). |
 | `model.AIC_meth`           | Method with which the AIC was obtained.                             |
 
+When [categorical responses](ordinal.qmd) are specified, the results on the latent scale are read from `model.latent`:
+
+| Accessor                          | Content                                                              |
+|-----------------------------------|----------------------------------------------------------------------|
+| `model.latent.estimates`          | Fixed-effect estimates on the latent scale, without intercept for the categorical responses. |
+| `model.latent.thresholds`         | Thresholds as a long table `response · threshold · estimate · SE`, labelled with the user's coding of the levels. |
+| `model.latent.random[i]`          | Random effect `i` on the latent scale, with the same `table` and `variance` as `model.random[i]`. |
+| `model.latent.residual`           | The residual variance $\mathbf{R}_L$ over the observations, see [training](training.qmd#ordinal). |
+| `model.latent.laplace`            | Whether the model was fitted with the [Laplace](training.qmd#laplace) approximation (`True`) or the [DL](training.qmd#dl) conversion (`False`). |
+
+With the Laplace approximation, `model.latent.random`, `model.latent.estimates` and `model.random`, `model.estimates` are the same objects and `model.residual.table` reports no residual (`NaN`) for the categorical observations.
+With the DL conversion, `model.random` and `model.estimates` keep the naive Gaussian results.
+
 [pyreml]{.pyreml} does not compute p-values for the fixed effects.
 However, as an approximation, the `t` column can be compared to a $\mathcal{N}(0,1)$ distribution.
 This approximation asymptotically improves with the sample size.

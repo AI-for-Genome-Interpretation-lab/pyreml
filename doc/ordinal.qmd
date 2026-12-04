@@ -15,10 +15,10 @@ $$
 
 with:
 
-- $\Phi^{-1}(x)$ the probit function, defined as the inverse of the integer of the Gaussian density $\varphi(x).$
+- $\Phi^{-1}(x)$ the probit function, defined as the inverse of the Gaussian cumulative distribution function $\Phi(x)$.
 - $k$ the category, ranging from $1$ to $K$ the maximum number of categories.
 - $\tau_k$ a scalar, the $k^{\text{th}}$ threshold parameter.
-- Importantly, the fixed term $\mathbf{X}\beta$ do not encompasses a general intercept as this role is covered by $\tau_{1}.$
+- Importantly, the fixed term $\mathbf{X}\beta_L$ does not encompass a general intercept as this role is covered by $\tau_{1}.$ If the `fixed` formula includes an intercept, it is dropped for the categorical responses.
 - As a convention, $\tau_{0} = -\infty$ and $\tau_{K} = +\infty$.
 - The index $L$ on $\beta_L$ and $u_L$ expresses that the linear predictor is the "latent" (as opposed to "observed").
 
@@ -33,18 +33,18 @@ $$
 
 If the user specifies categories ranging from $0$ to $K - 1$, then the thresholds labels are simply switched such as $\tau_{-1} = -\infty$ and $\tau_{K-1} = +\infty$, and the first estimated threshold is $\tau_0$.
 
-As an illutration, using this alternative convention and in the binomial model, the probability to be exactly in the group `1` (*e.g.* defined as case, as opposed to the control `0`) is:
+As an illustration, using this alternative convention and in the binomial model, the probability to be exactly in the group `1` (*e.g.* defined as case, as opposed to the control `0`) is:
 
 $$
 P(y = 1 | \mathbf{X}, \mathbf{Z}) = \Phi(\mathbf{X}\beta_L + \mathbf{Z}u_L - \mathbf{1}\tau_{0}).
 $$
 
-The ordinal model is trained as described in the [training](training.qmd#ordinal) section, using one of the 2 following approximations:
+The ordinal model is trained as described in the [training](training.qmd#ordinal) section, using one of the 2 following approximations, selected by the `laplace` argument of `.fit()`:
 
-- the [Laplace](training.qmd#laplace) approximation of the restricted likelihood, which is computationnaly more expensive.
-- the [DL](training.qmd#dl) conversion, that consists in fitting the model to categorical responses taken as Gaussian and projecting the estimates on the latent scale in a final step,
+- the [Laplace](training.qmd#laplace) approximation of the restricted likelihood, the default (`laplace = True`), which is computationally more expensive,
+- the [DL](training.qmd#dl) conversion, that consists in fitting the model to categorical responses taken as Gaussian and projecting the estimates on the latent scale in a final step (`laplace = False`).
 
-In both approaches, the residuals of the categorical responses is taken as independent of any other residual and scaled to unit variance.
+In both approaches, the residuals of the categorical responses are taken as independent of any other residual and scaled to unit variance.
 When fitting the model with DL, then the [AIC](training.qmd#aic) should not be interpreted.
 
 ## Illustrative example
@@ -107,7 +107,7 @@ plt.show()
 ```
 :::
 
-In this example, the model allow the prediction of pedigree-based BLUPs, and the BLUPs can be translated into the probability to belong to one of the 5 categories (1 is a very flexuous stem, 5 is a very straight tree) as illustrated in the following figure.
+In this example, the model allows the prediction of pedigree-based BLUPs, and the BLUPs can be translated into the probability to belong to one of the 5 categories (1 is a very flexuous stem, 5 is a very straight tree) as illustrated in the following figure.
 
 ![](img/ordinal.png){fig-align="center"}
 

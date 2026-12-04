@@ -29,17 +29,17 @@ or several responses; otherwise the fitting process stops at the OLS step.
 
 For [ordinal traits](ordinal.qmd) specifically, the two following options are ruled by the `laplace` argument of the `.fit()` method, that defaults to `True`:
 
-- When `.fit(laplace = True)` and if categorical responses are specified, then the `.REML()` step is replaced by a `.Laplace()`, [Laplace approximation](#laplace).
+- When `.fit(laplace = True)` and if categorical responses are specified, then the REML step is replaced by a [Laplace approximation](#laplace) and the HMME step is replaced by a [Newton optimization](#newton).
 
 - Otherwise, if categorical responses are specified then a `.DL()`, [Dempster-Lerner](#dl) (DL) final step converts the observed parameters of the categorical responses to the latent scale.
+
+When there is no variance parameter to estimate, `.fit(laplace = True)` reduces to the final Newton optimization, and `.fit(laplace = False)` to OLS followed by DL.
 
 ### Numerical resolution
 
 The `fit` method takes a `dtype` argument:
 
-- `"mixed"` (default): OLS and a first REML pass run in `float32` to approach
-the optimum cheaply, then a second REML pass and HMME run in `float64` to refine
-the estimate and produce reliable outputs.
+- `"mixed"` (default): OLS and a first REML pass run in `float32` to approach the optimum cheaply, then a second REML pass and HMME run in `float64` to refine the estimate and produce reliable outputs.
 
 - `"double"`: all three steps (OLS, REML, HMME) run in `float64`
 ($=$ `torch.double`). This option is intended for GPUs optimized for `float64`
@@ -47,6 +47,8 @@ where the `float32` warm-up is not useful.
 
 - `"float"`: all three steps run in `float32`. Fastest, but all outputs
 are single-precision and in some cases the REML solver can go off-track badly.
+
+With categorical responses, the same strategy applies, `.Laplace()` taking the place of `.REML()` and the final Newton optimization that of `.HMME()`.
 
 ## Ordinary least square {#ols}
 
@@ -454,6 +456,9 @@ $$
 \end{cases}
 $$
 
+This convention overrides the `Residual` specified by the user, whatever its structure: the categorical rows and columns of $\mathbf{R}_O$ are simply discarded.
+Unless an `init` is given, the corresponding parameters start at a variance of $1$ and a covariance of $0$. With the Laplace approximation they carry no information, and `model.residual.variance` should not be read for the categorical responses.
+
 ### Newton optimisation {#newton}
 
 The Newton optimisation computes the latent estimates and predictions [@gianola_sire_1983; @foulley_prediction_1983]:
@@ -462,12 +467,13 @@ The Newton optimisation computes the latent estimates and predictions [@gianola_
 - thresholds $\tau_1, \tau_2 \dots \tau_{K-1}$,
 - when applies, random effects $u_L$.
 
-The parameters must be initialized before entering the Newton loop.
+The parameters are initialized at the first Newton optimisation: $\beta_L = 0$, $u_L = 0$, and the thresholds from the marginal frequencies of each categorical response, $\tau_k = \Phi^{-1}\left(P(y \leq k)\right)$.
+The following Newton optimisations start from the previous solution.
 
-In this section we will use $\eta = \mathbf{X}\beta_L + \mathbf{Z}u_L$ if random effects are present, $\eta = \mathbf{X}\beta_L$ otherwise;
+In this section we will use $\eta = \mathbf{X}\beta_L + \mathbf{Z}u_L$ if random effects are present, $\eta = \mathbf{X}\beta_L$ otherwise, $\mathbf{X}$ having no intercept column for the categorical responses;
 $P_i = P(y_i = k_i | \eta_i, \tau)$ for the categorical observations,
 and $e = y - \eta$ for the Gaussian observations, $0$ for the categorical ones.
-The loop is iterated until the penalized log-likelihood $-2 \ell_P$ varies by less than the [convergence criterion](#convergence-criterion) $\vartheta$ between two iterations:
+The loop is iterated until the variation of the penalized log-likelihood $-2 \ell_P$ between two iterations falls below its numerical resolution, assessed with the digit budget of the REML [convergence criterion](#convergence-criterion) but without the absolute ceiling $\vartheta_{\max}$, plus one final full Newton step to ensure the best possible fit:
 
 $$
 -2 \ell_P = -2 \sum_i \log P_i
@@ -526,6 +532,9 @@ $$
 
 The parameters are then updated: $(\beta_L, u_L, \tau) \leftarrow (\beta_L, u_L, \tau) + (\Delta\beta_L, \Delta u_L, \Delta\tau)$.
 
+If the update does not decrease $-2 \ell_P$, which includes thresholds that would no longer be ordered, the $\Delta$'s are halved.
+If the loop reaches its maximum number of iterations (100) instead, the Newton optimisation is flagged as not converged, and so is the [Laplace](#laplace) optimisation that relies on it.
+
 ### Dempster-Lerner variance conversion {#dl}
 
 The ordinal responses are first considered as Gaussian in a naive way:
@@ -534,10 +543,10 @@ $$
 y \sim \mathcal{N}(\mathbf{X}\beta_O, \mathbf{Z} \mathbf{G}_O \mathbf{Z}^\top + \mathbf{R}_O),
 $$
 
-and the model is solved using [REML](#reml) and [HMME](#hmme). 
+and the model is solved using [REML](#reml) and [HMME](#hmme) (or [OLS](#ols) alone when there is no variance parameter to estimate). 
 Then, the variances are converted to the latent scale using the Dempster-Lerner (DL) approximation [@dempster_heritability_1950; @gianola_heritability_1979] with residual variance scaled to `1`, and all parameters are converted to the latent scale with a [Newton](#newton) optimization.
 
-For each categorical response $r$ individually:
+For each categorical response $r$:
 
   - The thresholds $\hat\tau$ and fixed effects $\hat\beta$ are estimated by a preliminary [Newton](#newton) optimization with no random effects, the counterpart of the [OLS](#ols) step.
 
@@ -547,15 +556,18 @@ For each categorical response $r$ individually:
   c = \left[ \frac{1}{n_r} \sum_{i=1}^{n_r} \left( \sum_{k=1}^{K-1} \varphi\left( \hat\tau_k - \mathbf{x}_i^\top \hat\beta \right) \right)^2 \right]^{-1/2}
   $$
 
-  - The latent share $h^2_{L}$, originally the heritability but generalized to any random effect, is computed as 
+  - The latent share $h^2_{L}$, originally the heritability, is here the total share of all random effects together, computed as
   $h^2_{L} = \frac{c^2}{n_r} \operatorname{tr}\left( \mathbf{Z}_r \mathbf{G}_O \mathbf{Z}_r^\top \right),$
-  with $\mathbf{Z}_r$ the rows of $\mathbf{Z}$ corresponding to response $r$, and $n_r$ the number of individuals observed for response $r$.
+  with $\mathbf{Z}_r$ the rows of $\mathbf{Z}$ corresponding to response $r$, $\mathbf{G}_O$ the variance of all random effects, and $n_r$ the number of individuals observed for response $r$.
 
 From this, the observed $\mathbf{G}_O$ is converted to the latent one $\mathbf{G}_L$ using the diagonal matrix $\mathbf{D}$ such as $(\mathbf{D})_{ii}$ is the response scale factor $c / \sqrt{1 - h^2_L}$ for each categorical response, and $1$ for Gaussian responses:
 
 $$
 \mathbf{G}_L = \mathbf{D} \mathbf{G}_O \mathbf{D}
 $$
+
+$\mathbf{G}_L$ is carried by copies of the random effects, `model.latent.random`, while `model.random` keeps the naive Gaussian estimates.
+The DL conversion is not available for a `fa` random effect, and requires $h^2_L < 1$.
 
 A last Newton optimisation then yields the final estimates for $\tau_1, \tau_2, \dots \tau_{K-1}$, $\beta_L$ and $u_L$.
 
@@ -582,7 +594,8 @@ $$
 
 with $n_G$ the number of Gaussian observations and $\kappa$ the total number of thresholds.
 
-Substituting the `.REML` step, `.Laplace` estimates $\mathbf{G}_L$ and the Gaussian bloc of $\mathbf{R}_L$ using the `model.opti_REML` optimizer.
+Substituting the `.REML` step, `.Laplace` estimates $\mathbf{G}_L$ and the Gaussian block of $\mathbf{R}_L$ using the `model.opti_REML` optimizer.
+Each evaluation starts its Newton optimisation from the solution of the previous one, and the gradient accounts for the dependency of $\mathbf{N}$, $\mathbf{B}$ and $\mathbf{T}$ on that solution.
 
 ## Akaike information criterion {#aic}
 
@@ -601,7 +614,9 @@ $$
 
 and AIC post REML/HMME is computed using the restricted likelihood ($-2\ell_{\text{REML}}$). 
 
-In both cases, AIC is obtained by the addition of twice the total number of parameters ($\beta$, thresholds, and all independent variance parameters).
+In both cases, AIC is obtained by the addition of twice the total number of parameters ($\beta$ and all independent variance parameters).
+
+With the [Laplace](#laplace) approximation, the AIC is computed from the approximated $-2\ell_{\text{REML}}$ (`AIC_meth = "Laplace"`); the thresholds are counted as parameters, and the residual parameters on the Gaussian responses only, the categorical residuals being fixed.
 
 ## Monitoring
 
@@ -615,6 +630,8 @@ The fit can be followed through the REML objective recorded at each iteration an
 
 L-BFGS drives the optimization and Adam steps in only to recover iterations the line search cannot complete; occasional Adam steps near a difficult region of the
 objective are expected.
+
+With the [Laplace](#laplace) approximation, `model.opti_REML` records the Laplace objective instead.
 
 As an illustration, the last iterations of an example model REML convergence:
 
