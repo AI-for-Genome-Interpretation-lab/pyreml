@@ -1,4 +1,4 @@
-# <img src="https://raw.githubusercontent.com/ai-for-genome-interpretation-lab/pyreml/main/doc/img/logo/pyreml.png" alt="pyreml" width="250"/>
+<h1><a href="https://ai-for-genome-interpretation-lab.github.io/pyreml"><img src="https://raw.githubusercontent.com/ai-for-genome-interpretation-lab/pyreml/main/doc/img/logo/pyreml.png" alt="pyreml" width="250"/></a></h1>
 
 **pyreml** is a general-purpose linear mixed model solver. It fits linear mixed models for a wide range of applications: quantitative genetics, spatial statistics, health sciences, among others.
 
@@ -24,10 +24,24 @@ git clone https://github.com/ai-for-genome-interpretation-lab/pyreml.git
 pip install ./pyreml
 ```
 
-## Main concepts
+## The model
 
-**pyreml** decomposes each random effect $\mathbf{a}$ (and the residual) with a
-Kronecker product:
+**pyreml** fits the linear mixed model:
+
+$$
+\mathbf{y} = \mathbf{X}\mathbf{\beta} + \mathbf{Z}\mathbf{u} + \mathbf{r},
+\qquad
+\mathbf{u} \sim \mathcal{N}(\mathbf{0}, \mathbf{G}),
+\qquad
+\mathbf{r} \sim \mathcal{N}(\mathbf{0}, \mathbf{R}),
+$$
+
+where $\mathbf{X}$ and $\mathbf{Z}$ are the incidence matrices of the fixed effects $\mathbf{\beta}$ and the random effects $\mathbf{u}$, and $\mathbf{G}$ and $\mathbf{R}$ are the covariances of $\mathbf{u}$ and $\mathbf{r}$.
+These two covariances are assembled from the structures declared by the user.
+
+### Variance structures
+
+**pyreml** decomposes each random effect $\mathbf{a}$ (and the residual) with a Kronecker product:
 
 $$
 \mathbf{a} \sim \mathcal{N}(\mathbf{0}, \mathbf{G_a}),
@@ -37,28 +51,72 @@ $$
 
 where:
 
-- $\mathbf{\Sigma_a}$ is the **left-hand** factor, *i.e.* the covariance *across
-the components* of the effect
+- $\mathbf{\Sigma_a}$ is the **left-hand** factor, *i.e.* the covariance *across the components* of the effect,
 
 - $\mathbf{K_a}$ is the **right-hand** factor, *i.e.* the covariance *across its levels*.
 
 The two factors are set independently, through `left_hand` and `right_hand` arguments of the `Random` and `Residual` objects.
 
-The philosophy behind this parameterization is to provide a simple, flexible and unified framework for a large variety of use cases. 
+The philosophy behind this parameterization is to provide a simple, flexible and unified framework for a large variety of use cases, such as:
 
-**pyreml** natively supports multivariate (multiple response) analysis,
-random regression and heteroscedasticity specification using [**patsy**](https://pypi.org/project/patsy/) idiom. Factor-analysis, *i.e.* the direct estimation of principal components of large $\mathbf{\Sigma_a}$, is also available.
+- multivariate (multiple response) analysis,
+- random regression and random factors,
+- heteroscedasticity from a user-defined specification.
 
-**pyreml** also enables prediction of unobserved levels of a structured random effect, for instance in this geospatial analysis:
+### Pure prediction
+
+**pyreml** enables prediction of unobserved levels of a structured random effect, for instance genomic prediction, or geospatial predictions:
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/ai-for-genome-interpretation-lab/pyreml/main/doc/img/kriging.png" alt="Kriging" width="500">
+  <img src="https://raw.githubusercontent.com/ai-for-genome-interpretation-lab/pyreml/main/doc/img/kriging.png" alt="Kriging" width="400">
+</div>
+
+### Categorical responses
+
+Using a Laplace approximation of the restricted likelihood, **pyreml** supports the analysis of binomial and ordinal responses using a probit link function:
+
+$$
+\Phi^{-1}(P(y \geq k | \mathbf{X}, \mathbf{Z})) =  \mathbf{X}\beta_L + \mathbf{Z}u_L - \mathbf{1}\tau_{k-1},
+$$
+
+with:
+
+- $\Phi^{-1}$ the probit function,
+- $k$ an observable category,
+- $\beta_L$ and $u_L$ the fixed and random effects on the latent, unobserved scale,
+- $\tau_1, \tau_2, \dots, \tau_{K-1}$ a series of thresholds estimated by the model.
+
+This generalized mixed model hence aims at modeling the probability of belonging to one or to another category:
+
+<div align="center">
+  <img src="https://raw.githubusercontent.com/ai-for-genome-interpretation-lab/pyreml/main/doc/img/ordinal.png" alt="Ordinal" width="600">
+</div>
+
+### Factor-analytic
+
+Large and dense $\mathbf{\Sigma_a}$ can be approximated by the direct estimation of their principal components, using the Factor-analytic (FA) approach:
+
+$$
+\mathbf{\Sigma_a} = \mathbf{Q_a}\mathbf{\Lambda_a}\mathbf{Q_a}^\top
++ \mathbf{\Psi_a},
+$$
+
+with:
+
+- $\mathbf{Q_a}$ the principal axes,
+- $\mathbf{\Lambda_a}$ the equivalent of eigen-value associated with each axis,
+- $\mathbf{\Psi_a}$ the specificity, *i.e.* a diagonal matrix with the remaining variance.
+
+The first goal of the FA model is to reduce the number of parameters to estimate.
+On the other hand, the direct inference on the latent factorial structure can also be seen as a data-mining tool:
+
+<div align="center">
+  <img src="https://raw.githubusercontent.com/ai-for-genome-interpretation-lab/pyreml/main/doc/img/fa.png" alt="FA" width="800">
 </div>
 
 ## Illustrative example
 
-As an illustrative example, let's realize the genetic analysis of
-the `larix` dataset, using the genetic helpers provided by **pyreml**.
+As an illustrative example, let's carry out the genetic analysis of the `larix` dataset, using the genetic helpers provided by **pyreml**.
 This model provides a heteroscedastic structure to the residuals.
 
 ```python

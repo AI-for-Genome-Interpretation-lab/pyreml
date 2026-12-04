@@ -1,3 +1,4 @@
+import copy
 import types
 from typing import Callable, Literal
 
@@ -9,10 +10,12 @@ import torch
 import torch.nn as nn
 import math
 import time
+import warnings
 
-from .Optimizer import OptiMix
+from .Optimizer import OptiMix, MAX_DIGITS
 from .GaussianComponents import Random, Residual
 from .Variance import Variance
+from .Latent import Latent
 from ._version import __version__
 
 
@@ -23,6 +26,7 @@ class MixedModel:
         cls,
         data: pd.DataFrame,
         response: str | list[str],
+        categorical: None | str | list[str] = None,
         fixed: str = "1",
         random: None | Random | list[Random] = None,
         residual: Residual | None = None,
@@ -33,6 +37,9 @@ class MixedModel:
     ):
 
         response = [response] if isinstance(response, str) else list(response)
+        categorical = [] if categorical is None else ([categorical] if isinstance(categorical, str) else list(categorical))
+        if not set(categorical) <= set(response):
+            raise ValueError(f"categorical must be a subset of response, got {categorical}")
         residual = Residual() if residual is None else residual
         random = [] if random is None else (random if isinstance(random, list) else [random])
 
@@ -66,6 +73,15 @@ class MixedModel:
 
         data = data.loc[keep].copy()
 
+        # categorical levels: consecutive integers from 0 or 1, recoded to 1..K
+        categorical_base = {}
+        for resp in categorical:
+            levels = np.sort(data[resp].dropna().unique())
+            if len(levels) < 2 or levels[0] not in (0, 1) or not np.array_equal(levels, np.arange(levels[0], levels[0] + len(levels))):
+                raise ValueError(f"categorical response {resp} must be coded as consecutive integers starting from 0 or 1, got {levels}")
+            categorical_base[resp] = int(levels[0])
+            data[resp] = data[resp] + 1 - categorical_base[resp]
+
         masks = [data[resp].notna().to_numpy() for resp in response]
 
         y = np.hstack(
@@ -85,6 +101,41 @@ class MixedModel:
         fixed_names = [fixed_names[i] for i in keep]
 
         X = block_diag(*[X_base[m] for m in masks])
+
+        # latent design: the thresholds take the role of the intercept, dropped if
+        # present. An indicator column whose observations all sit in an extreme
+        # category is separated: its effect goes to infinity, where these
+        # observations carry no information (P = 1). The column is dropped from
+        # the latent design, its observations from the latent likelihood, and
+        # its estimate is reported as NaN.
+        no_intercept = [i for i, name in enumerate(fixed_names) if name != "Intercept"]
+        latent_cols, separated, separated_obs = [], {}, []
+        for resp, m in zip(response, masks):
+            Xr = X_base[m]
+            cols = no_intercept if resp in categorical else list(range(Xr.shape[1]))
+            rows = np.zeros(len(Xr), dtype=bool)
+            if resp in categorical:
+                yr = data.loc[m, resp].to_numpy()
+                sep = [
+                    j for j in cols
+                    if np.isin(Xr[:, j], (0, 1)).all() and Xr[:, j].any()
+                    and set(yr[Xr[:, j] == 1]) in ({1}, {yr.max()})
+                ]
+                for j in sep:
+                    rows |= Xr[:, j] == 1
+                cols = [j for j in cols if j not in sep]
+                if sep:
+                    separated[resp] = [fixed_names[j] for j in sep]
+                    warnings.warn(
+                        f"{resp}: {separated[resp]} only observed in an extreme category (separation): "
+                        f"estimated as NaN, their {int(rows.sum())} observations dropped from the latent model."
+                    )
+                    lost = {1, yr.max()} - set(yr[~rows])
+                    if lost:
+                        warnings.warn(f"{resp}: category {sorted(int(c) - 1 + categorical_base[resp] for c in lost)} only observed in separated levels: its threshold is NaN.")
+            latent_cols.append(cols)
+            separated_obs.append(rows)
+        X_L = block_diag(*[X_base[m][:, cols] for m, cols in zip(masks, latent_cols)])
 
         ## build Z and everything random related
         random_blocks = []
@@ -107,7 +158,9 @@ class MixedModel:
             designs.append((None, r.c, r.L, r))
             q_random += len(response) * r.c * r.L
 
-        grid_base = residual.design(data, response, scale=scale, device = device)
+        # categorical residuals start at variance 1, covariance 0: the latent convention
+        res_scale = np.where(np.isin(response, categorical), 1.0, scale)
+        grid_base = residual.design(data, response, scale=res_scale, device = device)
         # response-outer stacking: response r occupies cells [r·L, (r+1)·L)
         grid_res = np.concatenate([
             grid_base[m] + r * residual.L for r, m in enumerate(masks)
@@ -153,6 +206,7 @@ class MixedModel:
             Z = None
 
         X = torch.as_tensor(X, dtype=torch.double, device=device)
+        X_L = torch.as_tensor(X_L, dtype=torch.double, device=device)
         Z = torch.as_tensor(Z, dtype=torch.double, device=device) if Z is not None else None
         w_grid = torch.as_tensor(grid_res, dtype=torch.long, device=device)
         y = torch.as_tensor(y, dtype=torch.double, device=device).reshape(-1, 1)
@@ -198,9 +252,17 @@ class MixedModel:
         mm.w_grid = w_grid
         mm.response = response
         mm.fixed_names = fixed_names
+        mm.categorical = categorical
+        mm.categorical_base = categorical_base
+        mm.X_L = X_L
+        mm.latent_terms = [(resp, fixed_names[j]) for resp, cols in zip(response, latent_cols) for j in cols]
+        mm.separated = separated
+        mm.separated_obs = torch.as_tensor(np.concatenate(separated_obs), device=device)
+        mm.tau = None
         mm.residual = residual
         mm.random = [rand for rand in random]
         mm.variance = variance
+        mm.latent = Latent(mm)
 
         variance.embed_residual(mm._Z, mm._X, mm.w_grid, residual)
 
@@ -292,6 +354,10 @@ class MixedModel:
         self.structured_forward = False
         self.analytic_backward  = False
 
+        # no categorical response on the low-level constructor: from_dataframe overrides
+        self.categorical = []
+        self.latent = Latent(self)
+
         self.opti_REML = OptiMix(
             params = [self.beta, *self.params],
             compute_loss = self.REML_loss,
@@ -313,9 +379,15 @@ class MixedModel:
             self._X = self.X.to(dtype)
             self._Z = self.Z.to(dtype) if self.Z is not None else None
 
+        # latent design and Newton state (from_dataframe with categorical responses)
+        if getattr(self, "X_L", None) is not None:
+            self._X_L = self.X_L.to(dtype)
+        if getattr(self, "tau", None) is not None:
+            self.tau, self.beta_L, self.uhat_L = (t.to(dtype) for t in (self.tau, self.beta_L, self.uhat_L))
+
         for rand in getattr(self, "random", []):
             rand.migrate(dtype)
-            
+
         residual = getattr(self, "residual", None)
         if residual is not None:
             residual.migrate(dtype)
@@ -419,6 +491,7 @@ class MixedModel:
     def fit(
         self,
         dtype: Literal["mixed", "float", "double"] = "mixed",
+        laplace: bool = True,
         verbose = True,
     ):
 
@@ -461,7 +534,41 @@ class MixedModel:
                 self.migrate(torch.float32)
             else:
                 raise ValueError(f'Allowed types are "mixed" (default), "double" and "float".')
-        
+
+        # categorical responses: Laplace substitutes REML and Newton substitutes
+        # HMME, or DL follows HMME; the dtype strategy is unchanged
+        self.latent.laplace = laplace
+        use_laplace = bool(self.categorical) and laplace
+        estimate = self.Laplace if use_laplace else self.REML
+
+        def predict():
+            if use_laplace:
+                self.marginal()
+                self.Newton(terminate = True, location = False)
+                return {"convergence": self.marginal_converged and self.newton_converged, "Laplace loss": self.neg2loglik}
+            self.HMME()
+            if self.categorical:
+                self.DL()
+                return {"convergence": self.newton_converged, "REML loss": self.neg2loglik}
+            return {"REML loss": self.neg2loglik}
+
+        def estimate_log():
+            return {
+                "convergence": self.opti_REML.converged,
+                f"{estimate.__name__} -2logLik": self.opti_REML.loss[-1],
+                "absolute tolerance": self.opti_REML.absolute_tolerance,
+                "degenerate": self.opti_REML.degenerate,
+                "digits tolerance total": self.opti_REML.digits_tolerance_total,
+                "digits machine": self.opti_REML.digits_machine,
+                "digits cancellation": self.opti_REML.digits_cancellation,
+                "digits roundoff": self.opti_REML.digits_roundoff,
+                "digits conditionning": self.opti_REML.digits_conditionning,
+                "n steps total": len(self.opti_REML.loss),
+                "n steps adam": self.opti_REML.adam_total,
+            }
+
+        predict_name = "marginal + Newton" if use_laplace else ("HMME + DL" if self.categorical else "HMME")
+
         if self.do_REML:
 
             if dtype == "mixed":
@@ -475,51 +582,31 @@ class MixedModel:
                     "time": t1 - t0,
                 })
 
-                self.REML()
+                estimate()
                 t2 = time.time()
                 _log.append({
-                    "step": "REML",
+                    "step": estimate.__name__,
                     "dtype": "float",
                     "time": t2 - t1,
-                    "convergence": self.opti_REML.converged,
-                    "REML -2logLik": self.opti_REML.loss[-1],
-                    "absolute tolerance": self.opti_REML.absolute_tolerance,
-                    "degenerate": self.opti_REML.degenerate,
-                    "digits tolerance total": self.opti_REML.digits_tolerance_total,
-                    "digits machine": self.opti_REML.digits_machine,
-                    "digits cancellation": self.opti_REML.digits_cancellation,
-                    "digits roundoff": self.opti_REML.digits_roundoff,
-                    "digits conditionning": self.opti_REML.digits_conditionning,
-                    "n steps total": len(self.opti_REML.loss),
-                    "n steps adam": self.opti_REML.adam_total,
+                    **estimate_log(),
                 })
 
                 self.migrate(torch.double)
-                self.REML()
+                estimate()
                 t3 = time.time()
                 _log.append({
-                    "step": "REML",
+                    "step": estimate.__name__,
                     "dtype": "double",
                     "time": t3 - t2,
-                    "convergence": self.opti_REML.converged,
-                    "REML -2logLik": self.opti_REML.loss[-1],
-                    "absolute tolerance": self.opti_REML.absolute_tolerance,
-                    "degenerate": self.opti_REML.degenerate,
-                    "digits tolerance total": self.opti_REML.digits_tolerance_total,
-                    "digits machine": self.opti_REML.digits_machine,
-                    "digits cancellation": self.opti_REML.digits_cancellation,
-                    "digits roundoff": self.opti_REML.digits_roundoff,
-                    "digits conditionning": self.opti_REML.digits_conditionning,
-                    "n steps total": len(self.opti_REML.loss),
-                    "n steps adam": self.opti_REML.adam_total,
+                    **estimate_log(),
                 })
                 
-                self.HMME()
+                out = predict()
                 _log.append({
-                    "step": "HMME",
+                    "step": predict_name,
                     "dtype": "double",
                     "time": time.time() - t3,
-                    "REML loss": self.neg2loglik,
+                    **out,
                 })
 
             else :
@@ -532,40 +619,45 @@ class MixedModel:
                     "time": t1 - t0,
                 })
 
-                self.REML()
+                estimate()
                 t2 = time.time()
                 _log.append({
-                    "step": "REML",
+                    "step": estimate.__name__,
                     "dtype": dtype,
                     "time": t2 - t1,
-                    "convergence": self.opti_REML.converged,
-                    "REML -2logLik": self.opti_REML.loss[-1],
-                    "absolute tolerance": self.opti_REML.absolute_tolerance,
-                    "degenerate": self.opti_REML.degenerate,
-                    "digits tolerance total": self.opti_REML.digits_tolerance_total,
-                    "digits machine": self.opti_REML.digits_machine,
-                    "digits cancellation": self.opti_REML.digits_cancellation,
-                    "digits roundoff": self.opti_REML.digits_roundoff,
-                    "digits conditionning": self.opti_REML.digits_conditionning,
-                    "n steps total": len(self.opti_REML.loss),
-                    "n steps adam": self.opti_REML.adam_total,
+                    **estimate_log(),
                 })
                 
-                self.HMME()
+                out = predict()
                 _log.append({
-                    "step": "HMME",
+                    "step": predict_name,
                     "dtype": dtype,
                     "time": time.time() - t2,
-                    "REML loss": self.neg2loglik,
+                    **out,
                 })
+
+        elif use_laplace:
+            self.marginal()
+            self.Newton(terminate = True, location = False)
+            _log.append({
+                "step": "marginal + Newton",
+                "dtype": dtype,
+                "time": time.time() - t0,
+                "convergence": self.marginal_converged and self.newton_converged,
+                "Laplace loss": self.neg2loglik,
+            })
 
         else:
             self.OLS(terminate = True)
+            out = {"ML loss": self.neg2loglik}
+            if self.categorical:
+                self.DL()
+                out["convergence"] = self.newton_converged
             _log.append({
-                "step": "OLS",
+                "step": "OLS + DL" if self.categorical else "OLS",
                 "dtype": dtype,
                 "time": time.time() - t0,
-                "ML loss": self.neg2loglik,
+                **out,
             })
 
         info["n variance parameters"] = getattr(self, "df_var", None)
@@ -642,6 +734,7 @@ class MixedModel:
           absolute threshold on |delta -2logL|. Leave it to None in production.
         """
 
+        self.opti_REML.set_loss(self.REML_loss)
         self.opti_REML.run(
             n_epoch=n_epoch,
             criterion = criterion,
@@ -864,6 +957,454 @@ class MixedModel:
                 self.residuals = residuals
 
             self.compute_AIC(REML = True)
+
+    def penalized(self, beta, uhat, tau, random):
+        """
+        -2 l_P at (beta_L, u_L, tau), with the Newton system LH delta = RH on
+        (beta_L, u_L, tau), or (beta_L, tau) when random is False. Also returns
+        logdet R_L, logdet G_L and eta. Differentiable in the variance parameters.
+        """
+        ic, lo, up, has_lo, has_up = self._threshold_index
+        n, p, kappa = self.n, self.X_L.shape[1], len(tau)
+        dt, dev = self._y.dtype, self.device
+
+        eta = self._X_L @ beta
+        if random:
+            Z = self._Z if self._Z is not None else self.variance.Zv(torch.eye(self.q, dtype=dt, device=dev))
+            eta = eta + Z @ uhat
+
+        # Gaussian observations: e = 0 on the categorical ones, where R_L is the identity
+        L_R = torch.linalg.cholesky(self.latent.residual)
+        Rinv = torch.cholesky_inverse(L_R)
+        logdet_R = 2.0 * torch.sum(torch.log(torch.diagonal(L_R)))
+        e = (self._y - eta).index_fill(0, self._categorical_rows, 0.0)
+        Rie = Rinv @ e
+
+        # categorical observations: P = Phi(a) - Phi(b), a = eta - tau_{k-1}, b = eta - tau_k
+        inf = torch.tensor(torch.inf, dtype=dt, device=dev)
+        a = torch.where(has_lo, eta[ic, 0] - tau[lo], inf)
+        b = torch.where(has_up, eta[ic, 0] - tau[up], -inf)
+        P = torch.where(
+            b > 0,
+            torch.special.ndtr(-b) - torch.special.ndtr(-a),
+            torch.special.ndtr(a) - torch.special.ndtr(b),
+        ).clamp_min(torch.finfo(dt).tiny)   # far in the tails, P underflows to 0
+        phi_a = torch.exp(-0.5 * a ** 2) / math.sqrt(2 * math.pi)
+        phi_b = torch.exp(-0.5 * b ** 2) / math.sqrt(2 * math.pi)
+        a_phi_a = torch.where(has_lo, a * phi_a, 0.0)
+        b_phi_b = torch.where(has_up, b * phi_b, 0.0)
+
+        d_eta = (phi_a - phi_b) / P                    # dlogP / deta
+        d_lo = -phi_a / P                              # dlogP / dtau_{k-1}
+        d_up = phi_b / P                               # dlogP / dtau_k
+        N_c = ((a_phi_a - b_phi_b) / P + d_eta ** 2).clamp_min(0.0)   # >= 0 in theory, rounding aside
+        B_lo = -a_phi_a / P + d_eta * d_lo
+        B_up = b_phi_b / P + d_eta * d_up
+
+        v = Rie.index_add(0, ic, d_eta[:, None])
+        N = Rinv.index_put((ic, ic), N_c)
+        sep = torch.where(self.separated_obs)[0]
+        N = N.index_put((sep, sep), torch.zeros(len(sep), dtype=dt, device=dev))   # separated: no information
+        B = (torch.zeros(n, kappa, dtype=dt, device=dev)
+             .index_put((ic, lo), B_lo, accumulate=True)
+             .index_put((ic, up), B_up, accumulate=True))
+        T = (torch.zeros(kappa, kappa, dtype=dt, device=dev)
+             .index_put((lo, lo), a_phi_a / P + d_lo ** 2, accumulate=True)
+             .index_put((up, up), -b_phi_b / P + d_up ** 2, accumulate=True)
+             .index_put((lo, up), d_lo * d_up, accumulate=True)
+             .index_put((up, lo), d_lo * d_up, accumulate=True))
+        g = (torch.zeros(kappa, dtype=dt, device=dev)
+             .index_add(0, lo, d_lo)
+             .index_add(0, up, d_up))
+
+        f = -2.0 * torch.sum(torch.log(P)) + torch.sum(e * Rie)
+
+        if random:
+            inv_logdets = [rand.varmeth_inv()() for rand in self.latent.random]
+            Ginv = torch.block_diag(*[gi for gi, _ in inv_logdets])
+            logdet_G = sum(ld for _, ld in inv_logdets)
+            Giu = Ginv @ uhat
+            f = f + torch.sum(uhat * Giu)
+            W = torch.cat([self._X_L, Z], dim=1)
+            WtNW = W.T @ N @ W + torch.block_diag(torch.zeros(p, p, dtype=dt, device=dev), Ginv)
+            Wtv = W.T @ v - torch.cat([torch.zeros(p, 1, dtype=dt, device=dev), Giu])
+        else:
+            logdet_G = 0.0
+            W = self._X_L
+            WtNW = W.T @ N @ W
+            Wtv = W.T @ v
+
+        WtB = W.T @ B
+        LH = torch.cat([
+            torch.cat([WtNW, WtB], dim=1),
+            torch.cat([WtB.T, T], dim=1),
+        ], dim=0)
+        RH = torch.cat([Wtv, g[:, None]], dim=0)
+
+        return f, LH, RH, logdet_R, logdet_G, eta
+
+    def resolution(self, L):
+        """
+        Digits of -2 l_P that survive the numerical evaluation, from the Cholesky
+        factor L of the Newton system: the REML digit budget (machine, roundoff,
+        conditioning), without the absolute ceiling.
+        """
+        dt = L.dtype
+        diag = torch.diagonal(L).abs()
+        return min(
+            -math.log10(torch.finfo(dt).eps)
+            - math.log10(math.sqrt(L.shape[0]))
+            - 2.0 * math.log10(float(diag.max() / diag.min().clamp_min(torch.finfo(dt).tiny))),
+            MAX_DIGITS,
+        )
+
+    def Newton(self, random: bool = True, n_iter: int = 100, terminate: bool = False, location: bool = True):
+        """
+        Penalized mode of (beta_L, u_L, tau) at fixed G_L, R_L, with step-halving.
+        random=False: fixed-only (OLS counterpart, init + DL preliminary step).
+        location=False: u_L only, at fixed (beta_L, tau) (see marginal).
+        Stores self.beta_L, self.uhat_L, self.tau, self.neg2logP.
+        terminate=True: EEV / PEV from the generalized MME, latent tables, AIC.
+        """
+        random = random and self.q > 0
+        location = location or not random
+        p, q = self.X_L.shape[1], (self.q if random else 0)
+        dt, dev = self._y.dtype, self.device
+
+        with torch.no_grad():
+
+            if self.tau is None:
+                # thresholds from the marginal frequencies: tau_k = Phi^-1(P(y <= k))
+                cat = self.latent.categorical_obs
+                ic = torch.where(cat & ~self.separated_obs)[0]
+                self._categorical_rows = torch.where(cat)[0]
+                resp_all = self.w_grid // self.residual.L
+                resp = resp_all[ic]
+                k = self._y[ic, 0].long()
+                offset = torch.zeros_like(k)
+                K = torch.zeros_like(k)
+                taus = []
+                self._n_thresholds = []
+                self._threshold_slots = []
+                for name in self.categorical:
+                    r = self.response.index(name)
+                    obs = resp == r
+                    # the separated observations may take an extreme category
+                    # away: its threshold is then not estimated, and the levels
+                    # left are shifted to start at 1
+                    K_full = int(self._y[resp_all == r, 0].max())
+                    lo, hi = int(k[obs].min()), int(k[obs].max())
+                    k[obs] = k[obs] - lo + 1
+                    K_r = hi - lo + 1
+                    self._threshold_slots.append((K_full - 1, list(range(lo - 1, hi - 1))))
+                    offset[obs] = sum(self._n_thresholds)
+                    K[obs] = K_r
+                    counts = torch.bincount(k[obs], minlength=K_r + 1)[1:].to(dt)
+                    taus.append(torch.special.ndtri(counts.cumsum(0)[:-1] / counts.sum()))
+                    self._n_thresholds.append(K_r - 1)
+                kappa = sum(self._n_thresholds)
+                self._threshold_index = (
+                    ic,
+                    (offset + k - 2).clamp(min=0),          # tau_{k-1}, absent when k = 1
+                    (offset + k - 1).clamp(max=kappa - 1),  # tau_k, absent when k = K
+                    k > 1,
+                    k < K,
+                )
+                self.tau = torch.cat([torch.zeros(0, dtype=dt, device=dev), *taus])   # empty without categorical response
+                self.beta_L = torch.zeros(p, 1, dtype=dt, device=dev)
+                self.uhat_L = torch.zeros(self.q, 1, dtype=dt, device=dev)
+
+            f, LH, RH, _, _, eta = self.penalized(self.beta_L, self.uhat_L, self.tau, random)
+
+            # stop once -2l_P no longer moves beyond its numerical resolution (the
+            # REML digit budget, without the absolute ceiling), then take one last
+            # full step: -2l_P is stationary at the mode, so its resolution only
+            # pins the mode to sqrt(eps), and the quadratic step brings it to eps
+            self.newton_converged = False
+            for _ in range(n_iter):
+                if location:
+                    L = torch.linalg.cholesky(0.5 * (LH + LH.T))
+                    delta = torch.cholesky_solve(RH, L)
+                else:
+                    H = LH[p:p + q, p:p + q]
+                    L = torch.linalg.cholesky(0.5 * (H + H.T))
+                    delta = torch.zeros_like(RH)
+                    delta[p:p + q] = torch.cholesky_solve(RH[p:p + q], L)
+                polish = self.newton_converged
+                for _ in range(30):
+                    beta = self.beta_L + delta[:p]
+                    uhat = self.uhat_L + delta[p:p + q] if random else self.uhat_L
+                    tau = self.tau + delta[p + q:, 0]
+                    new = self.penalized(beta, uhat, tau, random)
+                    if polish or new[0] <= f:
+                        break
+                    delta = delta / 2
+                else:
+                    self.newton_converged = True   # no step decreases -2l_P: numerical optimum
+                    break
+
+                converged = f - new[0] <= abs(new[0]) * 10.0 ** -self.resolution(L)
+
+                self.beta_L, self.uhat_L, self.tau = beta, uhat, tau
+                f, LH, RH, _, _, eta = new
+                if polish:
+                    break
+                self.newton_converged = bool(converged)
+
+            self.neg2logP = float(f)
+
+            if not terminate:
+                return
+
+            C = torch.cholesky_inverse(torch.linalg.cholesky(0.5 * (LH + LH.T)))
+            self.C_L = C
+            se = torch.sqrt(torch.diagonal(C))
+
+            fitted = dict(zip(self.latent_terms, zip(self.beta_L.flatten().tolist(), se[:p].tolist())))
+            estimates = pd.DataFrame(
+                [
+                    (resp, term, *fitted.get((resp, term), (np.nan, np.nan)))   # NaN: separated
+                    for resp in self.response
+                    for term in self.fixed_names
+                    if not (resp in self.categorical and term == "Intercept")
+                ],
+                columns = ["response", "term", "estimate", "SE"],
+            )
+            estimates["t"] = estimates["estimate"] / estimates["SE"]
+
+            if self.latent.passthrough:
+                self.estimates = estimates
+                # padded with NaN for the separated terms, aligned with estimates
+                idx = torch.as_tensor(
+                    [i for i, key in enumerate(zip(estimates["response"], estimates["term"])) if key in fitted],
+                    dtype=torch.long, device=dev,
+                )
+                self.EEV = torch.full((len(estimates), len(estimates)), torch.nan, dtype=dt, device=dev)
+                self.EEV[idx[:, None], idx] = C[:p, :p]
+                residuals = (self._y - eta).flatten().masked_fill(self.latent.categorical_obs, torch.nan)
+                self.residual.format_residuals(residuals, self.w_grid)
+            else:
+                self.latent._estimates = estimates
+
+            offset = p
+            for rand in (self.latent.random if random else []):
+                size = rand.k * rand.c * rand.L
+                idx = slice(offset, offset + size)
+                rand.format_pred(self.uhat_L[offset - p: offset - p + size], C[idx, idx].clone())
+                offset += size
+
+            self.format_thresholds()
+
+            if self.latent.laplace:
+                # the restricted likelihood sits at the joint mode, which
+                # Laplace_loss restores: the reported solution is kept aside
+                solution = (self.beta_L, self.uhat_L, self.tau)
+                self.neg2loglik = float(self.Laplace_loss())
+                self.beta_L, self.uhat_L, self.tau = solution
+                self.AIC_meth = "Laplace"
+                self.df_beta = p + len(self.tau)
+                # the residual counts on the Gaussian responses only: the categorical ones are fixed
+                def n_left(d):
+                    match self.residual.left_hand:
+                        case "iid":
+                            return 1
+                        case "diag":
+                            return d
+                        case "full":
+                            return d * (d + 1) // 2
+                        case "fa":
+                            q = self.residual.n_axes
+                            return d * q + d - q * (q - 1) // 2
+                d_G = len(self.response) - len(self.categorical)
+                df_res = 0 if d_G == 0 else self.residual.n_params - n_left(self.residual.d) + n_left(d_G)
+                self.df_var = sum(c.n_params for c in self.random) + df_res
+                self.n_params = self.df_beta + self.df_var
+                self.AIC = self.neg2loglik + 2 * self.n_params
+
+    def marginal(self, n_iter: int = 100):
+        """
+        (beta_L, tau) maximizing the Laplace marginal likelihood at fixed
+        variances, p_v = l_P - 1/2 logdet H_uu with u_L at its conditional mode
+        (Lee & Nelder): the joint mode of l_P alone attenuates the location
+        parameters of categorical responses. Newton steps on (beta_L, tau) with
+        the exact gradient of p_v and the Schur complement of the Newton system,
+        step-halving on -2 p_v, stopped at its numerical resolution plus one last
+        step. Identical to the joint mode for Gaussian responses.
+        """
+        if not self.q:
+            self.Newton()
+            self.marginal_converged = self.newton_converged
+            return
+
+        p, q = self.X_L.shape[1], self.q
+        rows = torch.cat([torch.arange(p), torch.arange(p + q, p + q + len(self.tau))]).to(self.device)
+
+        def evaluate(beta, tau):
+            """-2 p_v at (beta, tau), its ascent direction and the Schur complement."""
+            self.beta_L, self.tau = beta, tau
+            self.Newton(location = False)
+
+            # u through one differentiable Newton step: the derivative of the
+            # conditional mode in (beta, tau) (implicit function theorem)
+            b = beta.clone().requires_grad_(True)
+            t = tau.clone().requires_grad_(True)
+            with torch.enable_grad():
+                _, LH, RH, _, _, _ = self.penalized(b, self.uhat_L, t, True)
+                uhat = self.uhat_L + torch.linalg.solve(LH[p:p + q, p:p + q], RH[p:p + q])
+                f, LH, RH, _, _, _ = self.penalized(b, uhat, t, True)
+                L = torch.linalg.cholesky(0.5 * (LH[p:p + q, p:p + q] + LH[p:p + q, p:p + q].T))
+                logdet = 2.0 * torch.sum(torch.log(torch.diagonal(L)))
+                g_b, g_t = torch.autograd.grad(logdet, (b, t), allow_unused = True)
+            g_b = torch.zeros_like(beta) if g_b is None else g_b   # no latent fixed effect left
+            g_t = torch.zeros_like(tau) if g_t is None else g_t
+
+            LH, RH, L = LH.detach(), RH.detach(), L.detach()
+            B = LH[rows][:, p:p + q]
+            S = LH[rows][:, rows] - B @ torch.cholesky_solve(B.T, L)
+            ascent = RH[rows] - 0.5 * torch.cat([g_b, g_t[:, None]])
+            return float(f + logdet), S, ascent
+
+        with torch.no_grad():
+            obj, S, ascent = evaluate(self.beta_L, self.tau)
+
+            self.marginal_converged = False
+            for _ in range(n_iter):
+                L = torch.linalg.cholesky(0.5 * (S + S.T))
+                delta = torch.cholesky_solve(ascent, L)
+                polish = self.marginal_converged
+                start = (self.beta_L, self.uhat_L, self.tau)
+                for _ in range(30):
+                    new = evaluate(start[0] + delta[:p], start[2] + delta[p:, 0])
+                    if polish or new[0] <= obj:
+                        break
+                    self.uhat_L = start[1]
+                    delta = delta / 2
+                else:
+                    self.beta_L, self.uhat_L, self.tau = start
+                    self.marginal_converged = True   # no step decreases -2 p_v: numerical optimum
+                    break
+
+                converged = obj - new[0] <= abs(new[0]) * 10.0 ** -self.resolution(L)
+                obj, S, ascent = new
+                if polish:
+                    break
+                self.marginal_converged = bool(converged)
+
+    def Laplace(self, n_epoch: int = 10_000, criterion: float = None):
+        """
+        Laplace approximation of the restricted likelihood, substituting REML():
+        the variance parameters are driven by opti_REML on Laplace_loss.
+        """
+        self.opti_REML.set_loss(self.Laplace_loss)   # beta is unused by Laplace_loss, and stays put
+        self.opti_REML.run(
+            n_epoch = n_epoch,
+            criterion = criterion,
+        )
+        # the Laplace loss is only meaningful at a converged Newton mode
+        self.opti_REML.converged = self.opti_REML.converged and self.newton_converged
+
+        for rand in self.random:
+            rand.format_variance()
+        self.residual.format_variance()
+
+    def Laplace_loss(self, return_everything: bool = False):
+        """
+        -2 l_REML ~ -2 l_P + logdet R_L + logdet G_L + logdet C + const, at the
+        Newton mode (warm start). The gradient follows the mode through one
+        differentiable Newton step, since N, B, T in logdet C depend on it.
+        """
+        random = self.q > 0
+        self.Newton(random = random)
+
+        # mode + one Newton step taken in the graph: its value is the mode (RH = 0
+        # there), its derivative is dmode/dtheta = LH^-1 dRH/dtheta (implicit
+        # function theorem), so that the gradient also follows the mode
+        p, q = self.X_L.shape[1], (self.q if random else 0)
+        _, LH, RH, _, _, _ = self.penalized(self.beta_L, self.uhat_L, self.tau, random)
+        delta = torch.linalg.solve(LH, RH)
+        beta = self.beta_L + delta[:p]
+        uhat = self.uhat_L + delta[p:p + q] if random else self.uhat_L
+        tau = self.tau + delta[p + q:, 0]
+
+        f, LH, _, logdet_R, logdet_G, _ = self.penalized(beta, uhat, tau, random)
+        L = torch.linalg.cholesky(0.5 * (LH + LH.T))
+        logdet_C = 2.0 * torch.sum(torch.log(torch.diagonal(L)))
+
+        n_G = int((~self.latent.categorical_obs).sum())
+        const = (n_G - self.X_L.shape[1] - len(self.tau)) * math.log(2 * math.pi)
+
+        loss = f + logdet_R + logdet_G + logdet_C + const
+        if not return_everything:
+            return loss
+        return loss, logdet_R + logdet_G, f, logdet_C, const, L
+
+    def DL(self):
+        """
+        Dempster-Lerner conversion, after REML + HMME on the naive Gaussian model:
+        per categorical response, a fixed-only Newton gives the scale factor c and
+        the latent share h2_L, G_O is rescaled to G_L = D G_O D on copies of the
+        random effects (model.latent.random), then a last Newton gives the
+        latent estimates and predictions.
+        """
+        if any(rand.left_hand == "fa" for rand in self.random):
+            raise NotImplementedError("DL does not support left_hand='fa'")
+
+        self.Newton(random = False)
+
+        with torch.no_grad():
+            resp = self.w_grid // self.residual.L
+            eta = self._X_L @ self.beta_L
+
+            G, _ = self.varmeth()
+            if G is None:
+                ZGZ = torch.zeros(self.n, dtype=self._y.dtype, device=self.device)
+            else:
+                Z = self._Z if self._Z is not None else self.variance.Zv(
+                    torch.eye(self.q, dtype=self._y.dtype, device=self.device))
+                ZGZ = torch.sum((Z @ G) * Z, dim=1)    # diag(Z G_O Z')
+
+            d = np.ones(len(self.response))
+            offset = 0
+            for name, n_thr in zip(self.categorical, self._n_thresholds):
+                r = self.response.index(name)
+                obs = (resp == r) & ~self.separated_obs
+                tau = self.tau[offset: offset + n_thr]
+                offset += n_thr
+                dens = torch.sum(torch.exp(-0.5 * (tau[None, :] - eta[obs]) ** 2), dim=1) / math.sqrt(2 * math.pi)
+                c = float(torch.mean(dens ** 2)) ** -0.5
+                h2 = c ** 2 * float(torch.mean(ZGZ[obs]))
+                d[r] = c / math.sqrt(1.0 - h2)
+
+        latent = []
+        for rand in self.random:
+            lat = copy.copy(rand)
+            lat.scale = rand.scale * d
+            lat.uhat = rand.uhat.clone()
+            lat.format_variance()
+            latent.append(lat)
+        self.latent._random = latent
+
+        self.Newton(terminate = True)
+
+    def format_thresholds(self):
+        """model.latent.thresholds from self.tau and the tau block of C_L, labelled with the user's levels."""
+        kappa = len(self.tau)
+        tau = self.tau.tolist()
+        se = torch.sqrt(torch.diagonal(self.C_L)[self.C_L.shape[0] - kappa:]).tolist()
+
+        # NaN for the threshold of an extreme category taken away by separation
+        rows = []
+        offset = 0
+        for name, (n_full, slots) in zip(self.categorical, self._threshold_slots):
+            base = self.categorical_base[name]
+            for j in range(n_full):
+                i = offset + slots.index(j) if j in slots else None
+                rows.append((name, base + j, np.nan if i is None else tau[i], np.nan if i is None else se[i]))
+            offset += len(slots)
+
+        self.latent.thresholds = pd.DataFrame(
+            rows, columns=["response", "threshold", "estimate", "SE"]
+        )
 
     def format_fixed(self):
         """

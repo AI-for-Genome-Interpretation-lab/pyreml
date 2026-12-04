@@ -1,0 +1,121 @@
+---
+title: "Ordinal and binomial responses"
+---
+
+[pyreml]{.pyreml} allows for the modeling of binomial and ordinal responses.
+Nominal categorical responses are not supported.
+
+## Ordinal model definition
+
+The ordinal model implemented in [pyreml]{.pyreml} is defined as:
+
+$$
+\Phi^{-1}(P(y \geq k | \mathbf{X}, \mathbf{Z})) =  \mathbf{X}\beta_L + \mathbf{Z}u_L - \mathbf{1}\tau_{k-1},
+$$
+
+with:
+
+- $\Phi^{-1}(x)$ the probit function, defined as the inverse of the Gaussian cumulative distribution function $\Phi(x)$.
+- $k$ the category, ranging from $1$ to $K$ the maximum number of categories.
+- $\tau_k$ a scalar, the $k^{\text{th}}$ threshold parameter.
+- Importantly, the fixed term $\mathbf{X}\beta_L$ does not encompass a general intercept as this role is covered by $\tau_{1}.$ If the `fixed` formula includes an intercept, it is dropped for the categorical responses.
+- As a convention, $\tau_{0} = -\infty$ and $\tau_{K} = +\infty$.
+- The index $L$ on $\beta_L$ and $u_L$ expresses that the linear predictor is the "latent" (as opposed to "observed").
+
+The probability for $y$ to belong exactly to the category $k$ is then:
+
+$$
+\begin{aligned}
+P(y = k | \mathbf{X}, \mathbf{Z}) &= P(y \geq k | \mathbf{X}, \mathbf{Z}) - P(y \geq k + 1 | \mathbf{X}, \mathbf{Z}) \\
+&= \Phi(\mathbf{X}\beta_L + \mathbf{Z}u_L - \mathbf{1}\tau_{k-1}) - \Phi(\mathbf{X}\beta_L + \mathbf{Z}u_L - \mathbf{1}\tau_{k}).
+\end{aligned}
+$$
+
+If the user specifies categories ranging from $0$ to $K - 1$, then the thresholds labels are simply switched such as $\tau_{-1} = -\infty$ and $\tau_{K-1} = +\infty$, and the first estimated threshold is $\tau_0$.
+
+As an illustration, using this alternative convention and in the binomial model, the probability to be exactly in the group `1` (*e.g.* defined as case, as opposed to the control `0`) is:
+
+$$
+P(y = 1 | \mathbf{X}, \mathbf{Z}) = \Phi(\mathbf{X}\beta_L + \mathbf{Z}u_L - \mathbf{1}\tau_{0}).
+$$
+
+The ordinal model is trained as described in the [training](training.qmd#ordinal) section, using one of the 2 following approximations, selected by the `laplace` argument of `.fit()`:
+
+- the [Laplace](training.qmd#laplace) approximation of the restricted likelihood, the default (`laplace = True`), which is computationally more expensive,
+- the [DL](training.qmd#dl) conversion, that consists in fitting the model to categorical responses taken as Gaussian and projecting the estimates on the latent scale in a final step (`laplace = False`).
+
+In both approaches, the residuals of the categorical responses are taken as independent of any other residual and scaled to unit variance.
+When fitting the model with DL, then the [AIC](training.qmd#aic) should not be interpreted.
+
+## Illustrative example
+
+The flexuosity is a categorical trait used in tree breeding to describe the quality of the stem for wood production [@keiding_assessment_1965].
+
+::: {.scroll-cell}
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import norm
+from pyreml import (
+    MixedModel,
+    Random,
+    A_pedigree,
+    prepare_pedigree,
+    larix as df
+)
+
+# 2003 is the campaign where all 5 flexuosity scores are observed
+df = df[df["year"] == 2003].copy()
+
+# compute kinship
+ped = prepare_pedigree(df[["ID", "DAM", "SIRE"]])
+A   = A_pedigree(ped)
+
+model = MixedModel.from_dataframe(
+    data        = df,
+    response    = "flexuosity",
+    categorical = "flexuosity",
+    fixed       = "1",
+    random      = Random(
+        unit         = "ID",
+        right_hand   = "str",
+        covariance   = A,
+        matrix_index = ped["id"].tolist(),
+    ),
+).fit()
+
+# thresholds and breeding values on the latent scale
+tau = model.latent.thresholds["estimate"].to_numpy()
+u   = model.latent.random[0].table["prediction"].to_numpy()
+
+# P(y = k | u), with eta = u as the intercept is carried by the thresholds
+x = np.linspace(u.min(), u.max(), 100)
+tau = np.array([-np.inf, *tau, np.inf])
+P_sup = norm.cdf(x[:, None] - tau)   # P(y >= k | u)
+P = P_sup[:, :-1] - P_sup[:, 1:]     # P(y = k | u)
+
+colors = ["#2a78d6", "#eb6834", "#1baf7a", "#e87ba4", "#eda100"]
+
+fig, ax = plt.subplots(figsize=(9, 4.5))
+for k, c in enumerate(colors):
+    ax.plot(x, P[:, k], color=c, lw=2, label=f"{k + 1}")
+ax.legend(title="flexuosity", frameon=False)
+ax.set(xlabel="BLUP", ylabel="P(y = k | BLUP)")
+ax.spines[["top", "right"]].set_visible(False)
+fig.tight_layout()
+plt.show()
+```
+:::
+
+In this example, the model allows the prediction of pedigree-based BLUPs, and the BLUPs can be translated into the probability to belong to one of the 5 categories (1 is a very flexuous stem, 5 is a very straight tree) as illustrated in the following figure.
+
+![](img/ordinal.png){fig-align="center" width="600px"}
+
+
+
+
+
+
+
+
+
