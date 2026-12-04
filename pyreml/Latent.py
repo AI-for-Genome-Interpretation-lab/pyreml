@@ -27,7 +27,7 @@ class Latent():
         """Boolean mask of the categorical observations, in the stacking order of y."""
         resp = self.mm.w_grid // self.mm.residual.L
         cat = [self.mm.response.index(c) for c in self.mm.categorical]
-        return torch.isin(resp, torch.as_tensor(cat, device=resp.device))
+        return torch.isin(resp, torch.as_tensor(cat, dtype=resp.dtype, device=resp.device))
 
     @property
     def residual(self):

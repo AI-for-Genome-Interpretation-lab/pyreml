@@ -1041,7 +1041,7 @@ class MixedModel:
                     k > 1,
                     k < K,
                 )
-                self.tau = torch.cat(taus)
+                self.tau = torch.cat([torch.zeros(0, dtype=dt, device=dev), *taus])   # empty without categorical response
                 self.beta_L = torch.zeros(p, 1, dtype=dt, device=dev)
                 self.uhat_L = torch.zeros(self.q, 1, dtype=dt, device=dev)
 
@@ -1249,7 +1249,7 @@ class MixedModel:
         """model.latent.thresholds from self.tau and the tau block of C_L, labelled with the user's levels."""
         kappa = len(self.tau)
         tau = self.tau.tolist()
-        se = torch.sqrt(torch.diagonal(self.C_L)[-kappa:]).tolist()
+        se = torch.sqrt(torch.diagonal(self.C_L)[self.C_L.shape[0] - kappa:]).tolist()
 
         rows = []
         offset = 0
