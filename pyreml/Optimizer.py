@@ -83,6 +83,17 @@ class OptiMix():
 
         self.duration = time.time() - self.start
 
+    def set_loss(self, compute_loss: Callable):
+        """
+        Switch the loss. The curvature history of one loss is worthless for
+        another, so the optimizers are reset, but only on an actual change: the
+        float then double passes of a same loss keep the history.
+        """
+        if compute_loss != self.compute_loss:
+            self.compute_loss = compute_loss
+            self.set_adam()
+            self.set_lbfgs()
+
     def set_adam(self):
         self.Adam = torch.optim.Adam(
             self.params,

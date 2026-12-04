@@ -354,6 +354,14 @@ class MixedModel:
         self.structured_forward = False
         self.analytic_backward  = False
 
+        # no categorical response on the low-level constructor: from_dataframe overrides
+        self.categorical = []
+        self.latent = Latent(self)
+
+        self.opti_REML = OptiMix(
+            params = [self.beta, *self.params],
+            compute_loss = self.REML_loss,
+        )
         if self.q > 0:
             self.uhat = nn.Parameter(torch.zeros(self.q, 1, dtype=torch.double, device = device))
 
@@ -726,10 +734,7 @@ class MixedModel:
           absolute threshold on |delta -2logL|. Leave it to None in production.
         """
 
-        self.opti_REML = OptiMix(
-            params = [self.beta, *self.params],
-            compute_loss = self.REML_loss,
-        )
+        self.opti_REML.set_loss(self.REML_loss)
         self.opti_REML.run(
             n_epoch=n_epoch,
             criterion = criterion,
@@ -1290,10 +1295,7 @@ class MixedModel:
         Laplace approximation of the restricted likelihood, substituting REML():
         the variance parameters are driven by opti_REML on Laplace_loss.
         """
-        self.opti_REML = OptiMix(
-            params = self.params,
-            compute_loss = self.Laplace_loss,
-        )
+        self.opti_REML.set_loss(self.Laplace_loss)   # beta is unused by Laplace_loss, and stays put
         self.opti_REML.run(
             n_epoch = n_epoch,
             criterion = criterion,
