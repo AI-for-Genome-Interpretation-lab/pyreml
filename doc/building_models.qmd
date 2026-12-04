@@ -28,11 +28,12 @@ model = MixedModel.from_dataframe(
 model.fit()
 ```
 
-| Argument   | Meaning                                                                                      |
+| Argument   | Meaning                                                                                     |
 |------------|---------------------------------------------------------------------------------------------|
-| `data`     | One row per observation, wide format (one column per response variable).                     |
+| `data`     | One row per observation, wide format (one column per response variable).                    |
 | `response` | One response variable, or a list for a [multivariate](multivariate.qmd) model.              |
-| `fixed`    | A patsy formula; the intercept is `"1"`. Applied per response.                               |
+| `categorical` | A variable or a list of variables from response, that will be analyzed as [binomial or ordinal](ordinal.qmd). They must be encoded as consecutive integers starting from `0` or `1`.            |
+| `fixed`    | A patsy formula; the intercept is `"1"`. Applied per response.                              |
 | `random`   | A `Random` object or a list of them. See [variance structures](variance_structures.qmd) and [random regression](random_regression.qmd). |
 | `residual` | A `Residual` object; defaults to `iid`. See [variance structures](variance_structures.qmd). |
 | `device`   | The device the model lives and trains on. Defaults to `"cpu"`, use `"cuda"` for [GPU acceleration](http://www.nvidia.com/cuda). |
@@ -109,8 +110,21 @@ After `.fit()` (see [training](training.qmd#the-fit-method)), the estimates are 
 | `model.random[i].variance` | Its estimated variance structure. For homogeneity across methods, `sigma` is always a variance ($\Sigma$ or $\sigma^2$) and never a standard deviation $\sigma$. |
 | `model.residual.table`     | Model residuals, as a long table `observation · response · residual · SD`, with `SD` the residual standard deviation, *i.e.* the square root of the corresponding diagonal element of $\mathbf{R}$. |
 | `model.residual.variance`  | The estimated residual variance.                                    |
-| `model.AIC`                | Akaike information criterion [AIC](training.qmd#akaike-information-criterion). |
+| `model.AIC`                | Akaike information criterion [AIC](training.qmd#aic). |
 | `model.AIC_meth`           | Method with which the AIC was obtained.                             |
+
+When [categorical responses](ordinal.qmd) are specified, the results on the latent scale are read from `model.latent`:
+
+| Accessor                          | Content                                                              |
+|-----------------------------------|----------------------------------------------------------------------|
+| `model.latent.estimates`          | Fixed-effect estimates on the latent scale, without intercept for the categorical responses. |
+| `model.latent.thresholds`         | Thresholds as a long table `response · threshold · estimate · SE`, labelled with the user's coding of the levels. |
+| `model.latent.random[i]`          | Random effect `i` on the latent scale, with the same `table` and `variance` as `model.random[i]`. |
+| `model.latent.residual`           | The residual variance $\mathbf{R}_L$ over the observations, see [training](training.qmd#ordinal). |
+| `model.latent.laplace`            | Whether the model was fitted with the [Laplace](training.qmd#laplace) approximation (`True`) or the [DL](training.qmd#dl) conversion (`False`). |
+
+With the Laplace approximation, `model.latent.random`, `model.latent.estimates` and `model.random`, `model.estimates` are the same objects and `model.residual.table` reports no residual (`NaN`) for the categorical observations.
+With the DL conversion, `model.random` and `model.estimates` keep the naive Gaussian results.
 
 [pyreml]{.pyreml} does not compute p-values for the fixed effects.
 However, as an approximation, the `t` column can be compared to a $\mathcal{N}(0,1)$ distribution.

@@ -26,6 +26,8 @@ website:
         text: Multivariate analysis
       - href: random_regression.qmd
         text: Random regression
+      - href: ordinal.qmd
+        text: Ordinal responses
       - href: kinships.qmd
         text: Kinship matrices
       - href: larix.qmd

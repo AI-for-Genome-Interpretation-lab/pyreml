@@ -1,5 +1,5 @@
 ---
-title: "Multivariate"
+title: "Multivariate analysis"
 ---
 
 [pyreml]{.pyreml} takes one or several columns as `response` and performs multivariate analysis by modeling the covariance between them [*e.g.* @calus_accuracy_2011; @jia_multiple-trait_2012]

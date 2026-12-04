@@ -29,7 +29,7 @@ Documentation = "https://ai-for-genome-interpretation-lab.github.io/pyreml/"
 version = {attr = "pyreml._version.__version__"}
 
 [project.optional-dependencies]
-test = ["pytest"]
+test = ["pytest", "meiosim"]
 
 [tool.setuptools.packages.find]
 where = ["."]
