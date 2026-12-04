@@ -82,7 +82,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-daa9d9aa3b8080f9db32780d0beebd87.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-3a5e2a630adf0d449f450ee2fe8af578.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -189,6 +189,10 @@ window.Quarto = {
 <span class="menu-text">Random regression</span></a>
   </li>  
   <li class="nav-item">
+    <a class="nav-link" href="./ordinal.html"> 
+<span class="menu-text">Ordinal responses</span></a>
+  </li>  
+  <li class="nav-item">
     <a class="nav-link" href="./kinships.html"> 
 <span class="menu-text">Kinship matrices</span></a>
   </li>  
@@ -222,8 +226,14 @@ window.Quarto = {
    
   <ul>
   <li><a href="#installation" id="toc-installation" class="nav-link active" data-scroll-target="#installation">Installation</a></li>
-  <li><a href="#the-model" id="toc-the-model" class="nav-link" data-scroll-target="#the-model">The model</a></li>
-  <li><a href="#example" id="toc-example" class="nav-link" data-scroll-target="#example">Example</a></li>
+  <li><a href="#the-model" id="toc-the-model" class="nav-link" data-scroll-target="#the-model">The model</a>
+  <ul class="collapse">
+  <li><a href="#variance-structures" id="toc-variance-structures" class="nav-link" data-scroll-target="#variance-structures">Variance structures</a></li>
+  <li><a href="#pure-prediction" id="toc-pure-prediction" class="nav-link" data-scroll-target="#pure-prediction">Pure prediction</a></li>
+  <li><a href="#categorical-responses" id="toc-categorical-responses" class="nav-link" data-scroll-target="#categorical-responses">Categorical responses</a></li>
+  <li><a href="#factor-analytic" id="toc-factor-analytic" class="nav-link" data-scroll-target="#factor-analytic">Factor-analytic</a></li>
+  </ul></li>
+  <li><a href="#illustrative-example" id="toc-illustrative-example" class="nav-link" data-scroll-target="#illustrative-example">Illustrative example</a></li>
   <li><a href="#manual-contents" id="toc-manual-contents" class="nav-link" data-scroll-target="#manual-contents">Manual contents</a></li>
   <li><a href="#citation" id="toc-citation" class="nav-link" data-scroll-target="#citation">Citation</a></li>
   <li><a href="#code" id="toc-code" class="nav-link" data-scroll-target="#code">Code</a></li>
@@ -252,7 +262,7 @@ window.Quarto = {
 </section>
 <section id="the-model" class="level2">
 <h2 class="anchored" data-anchor-id="the-model">The model</h2>
-<p><span class="pyreml">pyreml</span> fits the linear mixed model:</p>
+<p><strong>pyreml</strong> fits the linear mixed model:</p>
 <p><span class="math display">\[
 \mathbf{y} = \mathbf{X}\mathbf{\beta} + \mathbf{Z}\mathbf{u} + \mathbf{r},
 \qquad
@@ -260,11 +270,81 @@ window.Quarto = {
 \qquad
 \mathbf{r} \sim \mathcal{N}(\mathbf{0}, \mathbf{R}),
 \]</span></p>
-<p>where <span class="math inline">\(\mathbf{X}\)</span> and <span class="math inline">\(\mathbf{Z}\)</span> are the incidence matrices of the fixed effects <span class="math inline">\(\mathbf{\beta}\)</span> and the random effects <span class="math inline">\(\mathbf{u}\)</span>, and <span class="math inline">\(\mathbf{G}\)</span> and <span class="math inline">\(\mathbf{R}\)</span> are the covariances of <span class="math inline">\(\mathbf{u}\)</span> and <span class="math inline">\(\mathbf{r}\)</span>. These two covariances are assembled from the structures declared by the user (see <a href="./variance_structures.html">Variance structures</a>).</p>
+<p>where <span class="math inline">\(\mathbf{X}\)</span> and <span class="math inline">\(\mathbf{Z}\)</span> are the incidence matrices of the fixed effects <span class="math inline">\(\mathbf{\beta}\)</span> and the random effects <span class="math inline">\(\mathbf{u}\)</span>, and <span class="math inline">\(\mathbf{G}\)</span> and <span class="math inline">\(\mathbf{R}\)</span> are the covariances of <span class="math inline">\(\mathbf{u}\)</span> and <span class="math inline">\(\mathbf{r}\)</span>. These two covariances are assembled from the structures declared by the user.</p>
+<section id="variance-structures" class="level3">
+<h3 class="anchored" data-anchor-id="variance-structures">Variance structures</h3>
+<p><strong>pyreml</strong> decomposes each random effect <span class="math inline">\(\mathbf{a}\)</span> (and the residual) with a Kronecker product:</p>
+<p><span class="math display">\[
+\mathbf{a} \sim \mathcal{N}(\mathbf{0}, \mathbf{G_a}),
+\qquad
+\mathbf{G_a} = \mathbf{\Sigma_a} \otimes \mathbf{K_a},
+\]</span></p>
+<p>where:</p>
+<ul>
+<li><p><span class="math inline">\(\mathbf{\Sigma_a}\)</span> is the <strong>left-hand</strong> factor, <em>i.e.</em> the covariance <em>across the components</em> of the effect,</p></li>
+<li><p><span class="math inline">\(\mathbf{K_a}\)</span> is the <strong>right-hand</strong> factor, <em>i.e.</em> the covariance <em>across its levels</em>.</p></li>
+</ul>
+<p>The two factors are set independently, through <code>left_hand</code> and <code>right_hand</code> arguments of the <code>Random</code> and <code>Residual</code> objects.</p>
+<p>The philosophy behind this parameterization is to provide a simple, flexible and unified framework for a large variety of use cases, such as:</p>
+<ul>
+<li>multivariate (multiple response) analysis,</li>
+<li>random regression and random factors,</li>
+<li>heteroscedasticity from a user-defined specification.</li>
+</ul>
 </section>
-<section id="example" class="level2">
-<h2 class="anchored" data-anchor-id="example">Example</h2>
-<p>As an illustrative example, let’s realize the genetic analysis of the <code>larix</code> dataset, using the genetic helpers provided by <span class="pyreml">pyreml</span>. This model provides a heteroscedastic structure to the residuals.</p>
+<section id="pure-prediction" class="level3">
+<h3 class="anchored" data-anchor-id="pure-prediction">Pure prediction</h3>
+<p><strong>pyreml</strong> enables prediction of unobserved levels of a structured random effect, for instance genomic prediction, or geospatial predictions:</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="img/kriging.png" class="img-fluid quarto-figure quarto-figure-center figure-img" width="400"></p>
+</figure>
+</div>
+</section>
+<section id="categorical-responses" class="level3">
+<h3 class="anchored" data-anchor-id="categorical-responses">Categorical responses</h3>
+<p>Using a Laplace approximation of the restricted likelihood, <strong>pyreml</strong> supports the analysis of binomial and ordinal responses using a probit link function:</p>
+<p><span class="math display">\[
+\Phi^{-1}(P(y \geq k | \mathbf{X}, \mathbf{Z})) =  \mathbf{X}\beta_L + \mathbf{Z}u_L - \mathbf{1}\tau_{k-1},
+\]</span></p>
+<p>with:</p>
+<ul>
+<li><span class="math inline">\(\Phi^{-1}\)</span> the probit function,</li>
+<li><span class="math inline">\(k\)</span> an observable category,</li>
+<li><span class="math inline">\(\beta_L\)</span> and <span class="math inline">\(u_L\)</span> the fixed and random effects on the latent, unobserved scale,</li>
+<li><span class="math inline">\(\tau_1, \tau_2, \dots, \tau_{K-1}\)</span> a series of thresholds estimated by the model.</li>
+</ul>
+<p>This generalized mixed model hence aims at modeling the probability of belonging to one or to another category:</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="img/ordinal.png" class="img-fluid quarto-figure quarto-figure-center figure-img" width="600"></p>
+</figure>
+</div>
+</section>
+<section id="factor-analytic" class="level3">
+<h3 class="anchored" data-anchor-id="factor-analytic">Factor-analytic</h3>
+<p>Large and dense <span class="math inline">\(\mathbf{\Sigma_a}\)</span> can be approximated by the direct estimation of their principal components, using the Factor-analytic (FA) approach:</p>
+<p><span class="math display">\[
+\mathbf{\Sigma_a} = \mathbf{Q_a}\mathbf{\Lambda_a}\mathbf{Q_a}^\top
++ \mathbf{\Psi_a},
+\]</span></p>
+<p>with:</p>
+<ul>
+<li><span class="math inline">\(\mathbf{Q_a}\)</span> the principal axes,</li>
+<li><span class="math inline">\(\mathbf{\Lambda_a}\)</span> the equivalent of eigen-value associated with each axis,</li>
+<li><span class="math inline">\(\mathbf{\Psi_a}\)</span> the specificity, <em>i.e.</em> a diagonal matrix with the remaining variance.</li>
+</ul>
+<p>The first goal of the FA model is to reduce the number of parameters to estimate. On the other hand, the direct inference on the latent factorial structure can also be seen as a data-mining tool:</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="img/fa.png" class="img-fluid quarto-figure quarto-figure-center figure-img" width="800"></p>
+</figure>
+</div>
+</section>
+</section>
+<section id="illustrative-example" class="level2">
+<h2 class="anchored" data-anchor-id="illustrative-example">Illustrative example</h2>
+<p>As an illustrative example, let’s carry out the genetic analysis of the <code>larix</code> dataset, using the genetic helpers provided by <span class="pyreml">pyreml</span>. This model provides a heteroscedastic structure to the residuals.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> pprint <span class="im">import</span> pprint</span>
 <span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> pyreml <span class="im">import</span> (</span>
 <span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    MixedModel,</span>
@@ -314,6 +394,7 @@ window.Quarto = {
 <li><a href="./prediction.html">Prediction</a></li>
 <li><a href="./multivariate.html">Multivariate analysis</a></li>
 <li><a href="./random_regression.html">Random regressions and factors</a></li>
+<li><a href="./ordinal.html">Ordinal and binomial responses</a></li>
 <li><a href="./kinships.html">Kinship matrices</a></li>
 <li><a href="./larix.html">The <em>Larix</em> dataset</a></li>
 </ul>

@@ -82,7 +82,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-daa9d9aa3b8080f9db32780d0beebd87.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-3a5e2a630adf0d449f450ee2fe8af578.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -187,6 +187,10 @@ window.Quarto = {
   <li class="nav-item">
     <a class="nav-link" href="./random_regression.html"> 
 <span class="menu-text">Random regression</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="./ordinal.html"> 
+<span class="menu-text">Ordinal responses</span></a>
   </li>  
   <li class="nav-item">
     <a class="nav-link" href="./kinships.html"> 
@@ -298,18 +302,22 @@ window.Quarto = {
 <td>One response variable, or a list for a <a href="./multivariate.html">multivariate</a> model.</td>
 </tr>
 <tr class="odd">
+<td><code>categorical</code></td>
+<td>A variable or a list of variables from response, that will be analyzed as <a href="./ordinal.html">binomial or ordinal</a>. They must be encoded as consecutive integers starting from <code>0</code> or <code>1</code>.</td>
+</tr>
+<tr class="even">
 <td><code>fixed</code></td>
 <td>A patsy formula; the intercept is <code>"1"</code>. Applied per response.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>random</code></td>
 <td>A <code>Random</code> object or a list of them. See <a href="./variance_structures.html">variance structures</a> and <a href="./random_regression.html">random regression</a>.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>residual</code></td>
 <td>A <code>Residual</code> object; defaults to <code>iid</code>. See <a href="./variance_structures.html">variance structures</a>.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>device</code></td>
 <td>The device the model lives and trains on. Defaults to <code>"cpu"</code>, use <code>"cuda"</code> for <a href="http://www.nvidia.com/cuda">GPU acceleration</a>.</td>
 </tr>
@@ -401,7 +409,7 @@ window.Quarto = {
 </tr>
 <tr class="even">
 <td><code>model.AIC</code></td>
-<td>Akaike information criterion <a href="./training.html#akaike-information-criterion">AIC</a>.</td>
+<td>Akaike information criterion <a href="./training.html#aic">AIC</a>.</td>
 </tr>
 <tr class="odd">
 <td><code>model.AIC_meth</code></td>
@@ -409,6 +417,38 @@ window.Quarto = {
 </tr>
 </tbody>
 </table>
+<p>When <a href="./ordinal.html">categorical responses</a> are specified, the results on the latent scale are read from <code>model.latent</code>:</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Accessor</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>model.latent.estimates</code></td>
+<td>Fixed-effect estimates on the latent scale, without intercept for the categorical responses.</td>
+</tr>
+<tr class="even">
+<td><code>model.latent.thresholds</code></td>
+<td>Thresholds as a long table <code>response · threshold · estimate · SE</code>, labelled with the user’s coding of the levels.</td>
+</tr>
+<tr class="odd">
+<td><code>model.latent.random[i]</code></td>
+<td>Random effect <code>i</code> on the latent scale, with the same <code>table</code> and <code>variance</code> as <code>model.random[i]</code>.</td>
+</tr>
+<tr class="even">
+<td><code>model.latent.residual</code></td>
+<td>The residual variance <span class="math inline">\(\mathbf{R}_L\)</span> over the observations, see <a href="./training.html#ordinal">training</a>.</td>
+</tr>
+<tr class="odd">
+<td><code>model.latent.laplace</code></td>
+<td>Whether the model was fitted with the <a href="./training.html#laplace">Laplace</a> approximation (<code>True</code>) or the <a href="./training.html#dl">DL</a> conversion (<code>False</code>).</td>
+</tr>
+</tbody>
+</table>
+<p>With the Laplace approximation, <code>model.latent.random</code>, <code>model.latent.estimates</code> and <code>model.random</code>, <code>model.estimates</code> are the same objects and <code>model.residual.table</code> reports no residual (<code>NaN</code>) for the categorical observations. With the DL conversion, <code>model.random</code> and <code>model.estimates</code> keep the naive Gaussian results.</p>
 <p><span class="pyreml">pyreml</span> does not compute p-values for the fixed effects. However, as an approximation, the <code>t</code> column can be compared to a <span class="math inline">\(\mathcal{N}(0,1)\)</span> distribution. This approximation asymptotically improves with the sample size.</p>
 </section>
 </section>

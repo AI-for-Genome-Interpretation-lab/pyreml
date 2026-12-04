@@ -102,7 +102,7 @@ div.csl-indent {
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-daa9d9aa3b8080f9db32780d0beebd87.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-3a5e2a630adf0d449f450ee2fe8af578.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -209,6 +209,10 @@ window.Quarto = {
 <span class="menu-text">Random regression</span></a>
   </li>  
   <li class="nav-item">
+    <a class="nav-link" href="./ordinal.html"> 
+<span class="menu-text">Ordinal responses</span></a>
+  </li>  
+  <li class="nav-item">
     <a class="nav-link" href="./kinships.html"> 
 <span class="menu-text">Kinship matrices</span></a>
   </li>  
@@ -246,8 +250,8 @@ window.Quarto = {
   <li><a href="#the-fit-method" id="toc-the-fit-method" class="nav-link" data-scroll-target="#the-fit-method">The <code>fit</code> method</a></li>
   <li><a href="#numerical-resolution" id="toc-numerical-resolution" class="nav-link" data-scroll-target="#numerical-resolution">Numerical resolution</a></li>
   </ul></li>
-  <li><a href="#ols" id="toc-ols" class="nav-link" data-scroll-target="#ols">OLS</a></li>
-  <li><a href="#reml" id="toc-reml" class="nav-link" data-scroll-target="#reml">REML</a>
+  <li><a href="#ols" id="toc-ols" class="nav-link" data-scroll-target="#ols">Ordinary least square</a></li>
+  <li><a href="#reml" id="toc-reml" class="nav-link" data-scroll-target="#reml">Restricted maximum of likelihood</a>
   <ul class="collapse">
   <li><a href="#reml-loss" id="toc-reml-loss" class="nav-link" data-scroll-target="#reml-loss">REML loss</a></li>
   <li><a href="#optimization" id="toc-optimization" class="nav-link" data-scroll-target="#optimization">Optimization</a></li>
@@ -256,8 +260,14 @@ window.Quarto = {
   <li><a href="#analytical-backward" id="toc-analytical-backward" class="nav-link" data-scroll-target="#analytical-backward">Analytical backward</a></li>
   <li><a href="#convergence-criterion" id="toc-convergence-criterion" class="nav-link" data-scroll-target="#convergence-criterion">Convergence criterion</a></li>
   </ul></li>
-  <li><a href="#hmme" id="toc-hmme" class="nav-link" data-scroll-target="#hmme">HMME</a></li>
-  <li><a href="#akaike-information-criterion" id="toc-akaike-information-criterion" class="nav-link" data-scroll-target="#akaike-information-criterion">Akaike information criterion</a></li>
+  <li><a href="#hmme" id="toc-hmme" class="nav-link" data-scroll-target="#hmme">Henderson’s mixed model equation</a></li>
+  <li><a href="#ordinal" id="toc-ordinal" class="nav-link" data-scroll-target="#ordinal">Binomial and ordinal traits</a>
+  <ul class="collapse">
+  <li><a href="#newton" id="toc-newton" class="nav-link" data-scroll-target="#newton">Newton optimisation</a></li>
+  <li><a href="#dl" id="toc-dl" class="nav-link" data-scroll-target="#dl">Dempster-Lerner variance conversion</a></li>
+  <li><a href="#laplace" id="toc-laplace" class="nav-link" data-scroll-target="#laplace">Laplace approximation</a></li>
+  </ul></li>
+  <li><a href="#aic" id="toc-aic" class="nav-link" data-scroll-target="#aic">Akaike information criterion</a></li>
   <li><a href="#monitoring" id="toc-monitoring" class="nav-link" data-scroll-target="#monitoring">Monitoring</a></li>
   </ul>
 </nav>
@@ -295,9 +305,15 @@ window.Quarto = {
 <ul>
 <li><p><code>.OLS()</code>, <a href="#ols">Ordinary least squares</a> (OLS) initialization of <span class="math inline">\(\mathbf{\beta}\)</span>,</p></li>
 <li><p><code>.REML()</code>, <a href="#reml">REML</a> estimation of the variance components,</p></li>
-<li><p><code>.HMME()</code>, <a href="#hmme">Henderson’s mixed model equations</a> (HMME) for the random-effect predictions.</p></li>
+<li><p><code>.HMME()</code>, <a href="#hmme">Henderson’s mixed model equation</a> (HMME) for the random-effect predictions.</p></li>
 </ul>
 <p>REML and HMME are engaged whenever the model carries random effects, a residual variance structure, or several responses; otherwise the fitting process stops at the OLS step.</p>
+<p>For <a href="./ordinal.html">ordinal traits</a> specifically, the two following options are ruled by the <code>laplace</code> argument of the <code>.fit()</code> method, that defaults to <code>True</code>:</p>
+<ul>
+<li><p>When <code>.fit(laplace = True)</code> and if categorical responses are specified, then the REML step is replaced by a <a href="#laplace">Laplace approximation</a>, and the HMME step by the estimation of the thresholds and fixed effects on the <a href="#laplace">marginal likelihood</a> followed by a <a href="#newton">Newton optimization</a> of the random effects.</p></li>
+<li><p>Otherwise, if categorical responses are specified then a <code>.DL()</code>, <a href="#dl">Dempster-Lerner</a> (DL) final step converts the observed parameters of the categorical responses to the latent scale.</p></li>
+</ul>
+<p>When REML is not engaged, <code>.fit(laplace = True)</code> reduces to a <a href="#newton">Newton optimization</a> of the thresholds and fixed effects, and <code>.fit(laplace = False)</code> to OLS followed by DL.</p>
 </section>
 <section id="numerical-resolution" class="level3">
 <h3 class="anchored" data-anchor-id="numerical-resolution">Numerical resolution</h3>
@@ -307,10 +323,11 @@ window.Quarto = {
 <li><p><code>"double"</code>: all three steps (OLS, REML, HMME) run in <code>float64</code> (<span class="math inline">\(=\)</span> <code>torch.double</code>). This option is intended for GPUs optimized for <code>float64</code> where the <code>float32</code> warm-up is not useful.</p></li>
 <li><p><code>"float"</code>: all three steps run in <code>float32</code>. Fastest, but all outputs are single-precision and in some cases the REML solver can go off-track badly.</p></li>
 </ul>
+<p>With categorical responses, the same strategy applies: with the Laplace approximation, <code>.Laplace()</code> takes the place of <code>.REML()</code> and the final estimation of the thresholds, fixed and random effects that of <code>.HMME()</code>; with DL, <code>.DL()</code> follows <code>.HMME()</code>.</p>
 </section>
 </section>
 <section id="ols" class="level2">
-<h2 class="anchored" data-anchor-id="ols">OLS</h2>
+<h2 class="anchored" data-anchor-id="ols">Ordinary least square</h2>
 <p>The fixed effects are first estimated by ordinary least squares,</p>
 <p><span class="math display">\[
 \hat{\mathbf{\beta}}_{\text{OLS}} =
@@ -319,7 +336,7 @@ window.Quarto = {
 <p>implying <span class="math inline">\(\mathbf{X}\)</span> to be full-rank. If the model carries no random effect, an <code>iid</code> residual and a single response, then the OLS solution is already the answer and training stops here. Otherwise the OLS estimate initializes <span class="math inline">\(\mathbf{\beta}\)</span> before REML. This initialization is always performed by <code>.fit()</code> and is strongly recommended for lower level uses of <span class="pyreml">pyreml</span>.</p>
 </section>
 <section id="reml" class="level2">
-<h2 class="anchored" data-anchor-id="reml">REML</h2>
+<h2 class="anchored" data-anchor-id="reml">Restricted maximum of likelihood</h2>
 <section id="reml-loss" class="level3">
 <h3 class="anchored" data-anchor-id="reml-loss">REML loss</h3>
 <p>The per-effect blocks <span class="math inline">\(\mathbf{G_a} = \mathbf{\Sigma_a} \otimes \mathbf{K_a}\)</span> (see <a href="./variance_structures.html">Variance structures</a>) are assembled into the full random-effect covariance by a direct sum over effects:</p>
@@ -477,7 +494,8 @@ K_{31} &amp; K_{31} &amp; K_{32} &amp; K_{33}
 <p>The REML gradient with respect to any variance parameter <span class="math inline">\(\theta\)</span> has a closed form: <span class="math display">\[
 \frac{\partial(-2\ell_{\text{REML}})}{\partial\theta} =
 \operatorname{tr}\!\left(\mathbf{A}\,\frac{\partial\mathbf{V}}{\partial\theta}\right),
-\]</span> <span class="math display">\[
+\]</span></p>
+<p><span class="math display">\[
 \mathbf{A} = \mathbf{V}^{-1} -
 \mathbf{V}^{-1}\mathbf{r}\mathbf{r}^\top\mathbf{V}^{-1} -
 \mathbf{V}^{-1}\mathbf{X}
@@ -518,10 +536,10 @@ K_{31} &amp; K_{31} &amp; K_{32} &amp; K_{33}
 </section>
 <section id="convergence-criterion" class="level3">
 <h3 class="anchored" data-anchor-id="convergence-criterion">Convergence criterion</h3>
-<p>Convergence is declared when two successive evaluations of <span class="math inline">\(-2\ell_{\text{REML}}\)</span> agree to within a tolerance <span class="math inline">\(\tau\)</span>, the smallest difference in likelihood that remains meaningful given both the numerical resolution of the evaluation and the scale on which likelihoods are compared:</p>
+<p>Convergence is declared when two successive evaluations of <span class="math inline">\(-2\ell_{\text{REML}}\)</span> agree to within a tolerance <span class="math inline">\(\vartheta\)</span>, the smallest difference in likelihood that remains meaningful given both the numerical resolution of the evaluation and the scale on which likelihoods are compared:</p>
 <p><span class="math display">\[
-\tau = \min\left(
-  \tau_{\max},\;
+\vartheta = \min\left(
+  \vartheta_{\max},\;
   \lvert -2\ell_{\text{REML}} \rvert \cdot 10^{-\delta_\text{tot}}
 \right),
 \qquad
@@ -529,15 +547,13 @@ K_{31} &amp; K_{31} &amp; K_{32} &amp; K_{33}
   \delta_e - \left(\delta_{c} + \delta_{r} + \delta_{\kappa}\right)
 \right).
 \]</span></p>
-<p>The restricted likelihood grows with the number of observations: the same dataset measured twice as often returns a value roughly twice as large. A fixed absolute threshold would therefore demand ever more significant digits as the dataset grows, and eventually more than the computer can hold. Counting significant digits keeps that demand constant. The budget starts from the machine epsilon <span class="math inline">\(e\)</span> of the working precision <span class="math inline">\((\delta_e = -\log_{10}(e) \approx
-15.65\)</span> in <code>float64</code>, <span class="math inline">\(\approx 6.92\)</span> in <code>float32</code>) and is capped by the conservative ceiling <span class="math inline">\(\delta_{\max} = 10\)</span>. The three positive corrections count digits that are certain to be noise: <span class="math inline">\(\delta_c\)</span> carries the cumulated uncertainty of the elementary components the likelihood is summed from, while <span class="math inline">\(\delta_r\)</span> and <span class="math inline">\(\delta_\kappa\)</span> address the inversion of the variance <span class="math inline">\(\mathbf{V}\)</span> (or the capacitance <span class="math inline">\(\mathbf{C}\)</span> on the <a href="#smw">SMW</a> path): <span class="math inline">\(\delta_r\)</span> as a random walk over the many operations of the factorisation, <span class="math inline">\(\delta_\kappa\)</span> as the information lost to the conditioning of the matrix. They are amplification factors that compound, hence the sum. Each is a conservative proxy, and <span class="math inline">\(\delta_\text{tot}\)</span> an estimate of the surviving resolution: no REML step is spent refining a decimal that carries no information.</p>
-<p>The digit budget is relative, but what makes a likelihood difference meaningful is absolute: two models separated by <span class="math inline">\(\Delta\)</span><a href="#akaike-information-criterion">AIC</a> <span class="math inline">\(= 2\)</span> are considered distinguishable. The ceiling <span class="math inline">\(\tau_{\max} = 0.02\)</span>, one hundredth of that scale, keeps the tolerance well below it. When the digit budget alone would push <span class="math inline">\(\tau\)</span> past <span class="math inline">\(\tau_{\max}\)</span>, the noise floor of the evaluation has reached the scale at which models are told apart: the fit is reported as degenerate, the tolerance is clamped to <span class="math inline">\(\tau_{\max}\)</span>, and convergence is denied.</p>
-<p>The tolerance <span class="math inline">\(\tau\)</span> and the digit budget <span class="math inline">\(\delta_\text{tot}\)</span>, <span class="math inline">\(\delta_e\)</span>, <span class="math inline">\(\delta_{c}\)</span>, <span class="math inline">\(\delta_{r}\)</span> and <span class="math inline">\(\delta_{\kappa}\)</span> are returned in the <a href="./building_models.html#logs">logs</a>, where degenerate cases can be diagnosed.</p>
+<p>The restricted likelihood grows with the number of observations: the same dataset measured twice as often returns a value roughly twice as large. A fixed absolute threshold would therefore demand ever more significant digits as the dataset grows, and eventually more than the computer can hold. Counting significant digits keeps that demand constant. The budget starts from the machine epsilon <span class="math inline">\(e\)</span> of the working precision <span class="math inline">\((\delta_e = -\log_{10}(e) \approx 15.65\)</span> in <code>float64</code>, <span class="math inline">\(\approx 6.92\)</span> in <code>float32</code>) and is capped by the conservative ceiling <span class="math inline">\(\delta_{\max} = 10\)</span>. The three positive corrections count digits that are certain to be noise: <span class="math inline">\(\delta_c\)</span> carries the cumulated uncertainty of the elementary components the likelihood is summed from, while <span class="math inline">\(\delta_r\)</span> and <span class="math inline">\(\delta_\kappa\)</span> address the inversion of the variance <span class="math inline">\(\mathbf{V}\)</span> (or the capacitance <span class="math inline">\(\mathbf{C}\)</span> on the <a href="#smw">SMW</a> path): <span class="math inline">\(\delta_r\)</span> as a random walk over the many operations of the factorisation, <span class="math inline">\(\delta_\kappa\)</span> as the information lost to the conditioning of the matrix. They are amplification factors that compound, hence the sum. Each is a conservative proxy, and <span class="math inline">\(\delta_\text{tot}\)</span> an estimate of the surviving resolution: no REML step is spent refining a decimal that carries no information. The digit budget is relative, but what makes a likelihood difference meaningful is absolute: two models separated by <span class="math inline">\(\Delta\)</span><a href="#aic">AIC</a> <span class="math inline">\(= 2\)</span> are considered distinguishable. The ceiling <span class="math inline">\(\vartheta_{\max} = 0.02\)</span>, one hundredth of that scale, keeps the tolerance well below it. When the digit budget alone would push <span class="math inline">\(\vartheta\)</span> past <span class="math inline">\(\vartheta_{\max}\)</span>, the noise floor of the evaluation has reached the scale at which models are told apart: the fit is reported as degenerate, the tolerance is clamped to <span class="math inline">\(\vartheta_{\max}\)</span>, and convergence is denied.</p>
+<p>The tolerance <span class="math inline">\(\vartheta\)</span> and the digit budget <span class="math inline">\(\delta_\text{tot}\)</span>, <span class="math inline">\(\delta_e\)</span>, <span class="math inline">\(\delta_{c}\)</span>, <span class="math inline">\(\delta_{r}\)</span> and <span class="math inline">\(\delta_{\kappa}\)</span> are returned in the <a href="./building_models.html#logs">logs</a>, where degenerate cases can be diagnosed.</p>
 </section>
 </section>
 <section id="hmme" class="level2">
-<h2 class="anchored" data-anchor-id="hmme">HMME</h2>
-<p>With the estimated variance components treated as known, the fixed and random effects are obtained jointly from Henderson’s mixed model equations <span class="citation" data-cites="henderson_best_1975">(<a href="#ref-henderson_best_1975" role="doc-biblioref">Henderson, 1975</a>)</span>:</p>
+<h2 class="anchored" data-anchor-id="hmme">Henderson’s mixed model equation</h2>
+<p>With the estimated variance components treated as known, the fixed and random effects are obtained jointly from Henderson’s mixed model equation <span class="citation" data-cites="henderson_best_1975">(<a href="#ref-henderson_best_1975" role="doc-biblioref">Henderson, 1975</a>)</span>:</p>
 <p><span class="math display">\[
 \begin{bmatrix}
 \mathbf{X}^\top\mathbf{R}^{-1}\mathbf{X} &amp; \mathbf{X}^\top\mathbf{R}^{-1}\mathbf{Z} \\
@@ -553,16 +569,150 @@ K_{31} &amp; K_{31} &amp; K_{32} &amp; K_{33}
 <p>Their solution gives the best linear unbiased estimator (BLUE) of <span class="math inline">\(\mathbf{\beta}\)</span> and the best linear unbiased predictor (BLUP) of <span class="math inline">\(\mathbf{u}\)</span>, in a single solve.</p>
 <p>The same system also yields the error variances of the estimates and predictions. See <a href="./prediction.html">Prediction</a> for the prediction error variance of <span class="math inline">\(\hat{\mathbf{u}}\)</span>.</p>
 </section>
-<section id="akaike-information-criterion" class="level2">
-<h2 class="anchored" data-anchor-id="akaike-information-criterion">Akaike information criterion</h2>
-<p>Once the model is fitted, the Akaike information criterion (AIC) is computed in two different ways depending on whether it was performed by <code>OLS</code> or <code>HMME</code>/<code>REML</code>. The AIC is available as attribute <code>AIC</code> and the AIC method is recorded as <code>AIC_meth</code>.</p>
-<p>These two AICs should not be compared with each other. AIC computed post-OLS is designed for the exploration of fixed effects with no variance structure, and AIC computed post REML/HMME is designed for the investigation of the variance structure with a fixed <span class="math inline">\(\mathbf{X}\)</span> (<em>i.e.</em> a fixed <code>formula</code> in the model specification).</p>
+<section id="ordinal" class="level2">
+<h2 class="anchored" data-anchor-id="ordinal">Binomial and ordinal traits</h2>
+<p><span class="pyreml">pyreml</span> offers two options to fit binomial and ordinal models, both based on a set of approximations. The first option consists in fitting a naive Gaussian model with REML, and to convert the categorical traits estimates to the latent scale using the Dempster-Lerner <span class="citation" data-cites="dempster_heritability_1950">(<a href="#ref-dempster_heritability_1950" role="doc-biblioref">Dempster &amp; Lerner, 1950</a>)</span> trick. The second option replaces the REML step by a Laplace approximation of the restricted likelihood of the ordinal model. Both options involve Newton optimisation steps.</p>
+<p><span class="pyreml">pyreml</span>’s convention is that for a given trait, the levels range from <span class="math inline">\(1\)</span> to <span class="math inline">\(K\)</span>. However, the API accepts levels ranging from <span class="math inline">\(0\)</span> to <span class="math inline">\(K-1\)</span> as well, and manages the conversion between the two ranges internally. This section is explained using the basis “<span class="math inline">\(1\)</span> to <span class="math inline">\(K\)</span>” convention.</p>
+<p>The index <span class="math inline">\(L\)</span> indicates that the entity (<span class="math inline">\(\mathbf{G}_L\)</span>, <span class="math inline">\(\mathbf{R}_L\)</span>, <span class="math inline">\(\mathbf{u}_L\)</span>, <span class="math inline">\(\mathbf{\beta}_L\)</span>) is expressed in the latent scale for the categorical responses, observed scale for the Gaussian ones. The index <span class="math inline">\(O\)</span> indicates that all responses are expressed on the observed scale.</p>
+<p><span class="pyreml">pyreml</span> assumes that the residuals of the categorical responses are independent of any other residual and scaled to unit variance, so that <span class="math inline">\(\mathbf{R}_L\)</span> is structured as:</p>
+<p><span class="math display">\[
+\left(\mathbf{R}_L\right)_{ij} =
+\begin{cases}
+\left(\mathbf{R}_O\right)_{ij} &amp; \text{if observations } i \text{ and } j \text{ both belong to Gaussian responses,} \\
+1 &amp; \text{if } i = j \text{ belongs to a categorical response,} \\
+0 &amp; \text{otherwise.}
+\end{cases}
+\]</span></p>
+<p>This convention overrides the <code>Residual</code> specified by the user, whatever its structure: the categorical rows and columns of <span class="math inline">\(\mathbf{R}_O\)</span> are simply discarded. Unless an <code>init</code> is given, the corresponding parameters start at a variance of <span class="math inline">\(1\)</span> and a covariance of <span class="math inline">\(0\)</span>. With the Laplace approximation they carry no information, and <code>model.residual.variance</code> should not be read for the categorical responses.</p>
+<p>A fixed effect level (indicator column of <span class="math inline">\(\mathbf{X}\)</span>) whose observations of a categorical response all fall in its lowest or highest category is separated: its effect is infinite, and these observations carry no information on the other parameters. Such a level is detected when the model is built, with a warning: it is dropped from the latent model together with its observations of that response, and its estimate is reported as <code>NaN</code>, as are its row and column of <code>model.EEV</code> with the Laplace approximation. If these observations were the only ones in that extreme category, the category leaves the latent model too, and its threshold is reported as <code>NaN</code>.</p>
+<section id="newton" class="level3">
+<h3 class="anchored" data-anchor-id="newton">Newton optimisation</h3>
+<p>The Newton optimisation computes the latent estimates and predictions <span class="citation" data-cites="gianola_sire_1983 foulley_prediction_1983">(<a href="#ref-foulley_prediction_1983" role="doc-biblioref">Foulley et al., 1983</a>; <a href="#ref-gianola_sire_1983" role="doc-biblioref">Gianola, 1983</a>)</span>:</p>
+<ul>
+<li>fixed effects <span class="math inline">\(\beta_L\)</span>,</li>
+<li>thresholds <span class="math inline">\(\tau_1, \tau_2 \dots \tau_{K-1}\)</span>,</li>
+<li>when applies, random effects <span class="math inline">\(u_L\)</span>.</li>
+</ul>
+<p>The parameters are initialized at the first Newton optimisation: <span class="math inline">\(\beta_L = 0\)</span>, <span class="math inline">\(u_L = 0\)</span>, and the thresholds from the marginal frequencies of each categorical response, <span class="math inline">\(\tau_k = \Phi^{-1}\left(P(y \leq k)\right)\)</span>. The following Newton optimisations start from the previous solution.</p>
+<p>In this section we will use <span class="math inline">\(\eta = \mathbf{X}\beta_L + \mathbf{Z}u_L\)</span> if random effects are present, <span class="math inline">\(\eta = \mathbf{X}\beta_L\)</span> otherwise, <span class="math inline">\(\mathbf{X}\)</span> having no intercept column for the categorical responses; <span class="math inline">\(P_i = P(y_i = k_i | \eta_i, \tau)\)</span> for the categorical observations, and <span class="math inline">\(e = y - \eta\)</span> for the Gaussian observations, <span class="math inline">\(0\)</span> for the categorical ones. The loop is iterated until the variation of the penalized log-likelihood <span class="math inline">\(-2 \ell_P\)</span> between two iterations falls below its numerical resolution, assessed with the digit budget of the REML <a href="#convergence-criterion">convergence criterion</a> but without the absolute ceiling <span class="math inline">\(\vartheta_{\max}\)</span>, plus one final full Newton step to ensure the best possible fit:</p>
+<p><span class="math display">\[
+-2 \ell_P = -2 \sum_i \log P_i
++ e^\top \mathbf{R}_L^{-1} e
++ u_L^\top \mathbf{G}_L^{-1} u_L.
+\]</span></p>
+<p>The EEV and PEV are then computed from the generalized mixed model equation, as with the <a href="#hmme">HMME</a>.</p>
+<ol type="1">
+<li><strong>Derivation</strong></li>
+</ol>
+<p>All derivatives are computed for the categorical responses:</p>
+<ul>
+<li><span class="math inline">\(v_i = \frac{\partial \log P_i}{\partial \eta_i}\)</span></li>
+<li><span class="math inline">\(g_k = \sum_i \frac{\partial \log P_i}{\partial \tau_k}\)</span></li>
+<li><span class="math inline">\(\mathbf{N}_{ii} = -\frac{\partial^2 \log P_i}{\partial \eta_i^2}\)</span></li>
+<li><span class="math inline">\(\mathbf{B}_{ik} = -\frac{\partial^2 \log P_i}{\partial \eta_i \, \partial \tau_k}\)</span></li>
+<li><span class="math inline">\(\mathbf{T}_{kk'} = -\sum_i \frac{\partial^2 \log P_i}{\partial \tau_k \, \partial \tau_{k'}}.\)</span></li>
+</ul>
+<p>For Gaussian responses:</p>
+<ul>
+<li><span class="math inline">\(v = \mathbf{R}_L^{-1}e\)</span>,</li>
+<li><span class="math inline">\(\mathbf{N} = \mathbf{R}_L^{-1}\)</span>,</li>
+<li><span class="math inline">\(\mathbf{B} = \mathbf{0}\)</span>,</li>
+</ul>
+<p>so that <span class="math inline">\(\mathbf{N}\)</span> is block diagonal: the inverse of the Gaussian block of <span class="math inline">\(\mathbf{R}_L\)</span>, and the diagonal <span class="math inline">\(\mathbf{N}_{ii}\)</span> for the categorical observations.</p>
+<ol start="2" type="1">
+<li><strong>Computation of the <span class="math inline">\(\Delta\)</span>’s</strong></li>
+</ol>
+<p>When the model has no random effects, the <span class="math inline">\(\Delta\)</span>’s are computed using the generalized fixed model equation:</p>
+<p><span class="math display">\[
+\begin{bmatrix}
+\mathbf{X}^\top \mathbf{N} \mathbf{X} &amp; \mathbf{X}^\top \mathbf{B} \\
+\mathbf{B}^\top \mathbf{X} &amp; \mathbf{T}
+\end{bmatrix}
+\begin{bmatrix} \Delta\beta_L \\ \Delta\tau \end{bmatrix}
+=
+\begin{bmatrix} \mathbf{X}^\top v \\ g \end{bmatrix}
+\]</span></p>
+<p>When random effects are present, then the generalized mixed model equation is used:</p>
+<p><span class="math display">\[
+\begin{bmatrix}
+\mathbf{X}^\top \mathbf{N} \mathbf{X} &amp; \mathbf{X}^\top \mathbf{N} \mathbf{Z} &amp; \mathbf{X}^\top \mathbf{B} \\
+\mathbf{Z}^\top \mathbf{N} \mathbf{X} &amp; \mathbf{Z}^\top \mathbf{N} \mathbf{Z} + \mathbf{G}_L^{-1} &amp; \mathbf{Z}^\top \mathbf{B} \\
+\mathbf{B}^\top \mathbf{X} &amp; \mathbf{B}^\top \mathbf{Z} &amp; \mathbf{T}
+\end{bmatrix}
+\begin{bmatrix} \Delta\beta_L \\ \Delta u_L \\ \Delta\tau \end{bmatrix}
+=
+\begin{bmatrix} \mathbf{X}^\top v \\ \mathbf{Z}^\top v - \mathbf{G}_L^{-1} u_L \\ g \end{bmatrix}
+\]</span></p>
+<ol start="3" type="1">
+<li><strong>Update</strong></li>
+</ol>
+<p>The parameters are then updated: <span class="math inline">\((\beta_L, u_L, \tau) \leftarrow (\beta_L, u_L, \tau) + (\Delta\beta_L, \Delta u_L, \Delta\tau)\)</span>.</p>
+<p>If the update does not decrease <span class="math inline">\(-2 \ell_P\)</span>, which includes thresholds that would no longer be ordered, the <span class="math inline">\(\Delta\)</span>’s are halved. If the loop reaches its maximum number of iterations (100) instead, the Newton optimisation is flagged as not converged, and so is the <a href="#laplace">Laplace</a> optimisation that relies on it.</p>
+</section>
+<section id="dl" class="level3">
+<h3 class="anchored" data-anchor-id="dl">Dempster-Lerner variance conversion</h3>
+<p>The ordinal responses are first considered as Gaussian in a naive way:</p>
+<p><span class="math display">\[
+y \sim \mathcal{N}(\mathbf{X}\beta_O, \mathbf{Z} \mathbf{G}_O \mathbf{Z}^\top + \mathbf{R}_O),
+\]</span></p>
+<p>and the model is solved using <a href="#reml">REML</a> and <a href="#hmme">HMME</a> (or <a href="#ols">OLS</a> alone when REML is not engaged). Then, the variances are converted to the latent scale using the Dempster-Lerner (DL) approximation <span class="citation" data-cites="dempster_heritability_1950 gianola_heritability_1979">(<a href="#ref-dempster_heritability_1950" role="doc-biblioref">Dempster &amp; Lerner, 1950</a>; <a href="#ref-gianola_heritability_1979" role="doc-biblioref">Gianola, 1979</a>)</span> with residual variance scaled to <code>1</code>, and all parameters are converted to the latent scale with a <a href="#newton">Newton</a> optimization.</p>
+<p>For each categorical response <span class="math inline">\(r\)</span>:</p>
+<ul>
+<li><p>The thresholds <span class="math inline">\(\hat\tau\)</span> and fixed effects <span class="math inline">\(\hat\beta\)</span> are estimated by a preliminary <a href="#newton">Newton</a> optimization with no random effects, the counterpart of the <a href="#ols">OLS</a> step.</p></li>
+<li><p>The scale factor is computed from the preliminary estimates <span class="math inline">\(\hat\tau\)</span> and <span class="math inline">\(\hat\beta:\)</span></p></li>
+</ul>
+<p><span class="math display">\[
+  c = \left[ \frac{1}{n_r} \sum_{i=1}^{n_r} \left( \sum_{k=1}^{K-1} \varphi\left( \hat\tau_k - \mathbf{x}_i^\top \hat\beta \right) \right)^2 \right]^{-1/2}
+  \]</span></p>
+<ul>
+<li>The latent share <span class="math inline">\(h^2_{L}\)</span>, originally the heritability, is here the total share of all random effects together, computed as <span class="math inline">\(h^2_{L} = \frac{c^2}{n_r} \operatorname{tr}\left( \mathbf{Z}_r \mathbf{G}_O \mathbf{Z}_r^\top \right),\)</span> with <span class="math inline">\(\mathbf{Z}_r\)</span> the rows of <span class="math inline">\(\mathbf{Z}\)</span> corresponding to response <span class="math inline">\(r\)</span>, <span class="math inline">\(\mathbf{G}_O\)</span> the variance of all random effects, and <span class="math inline">\(n_r\)</span> the number of observations of response <span class="math inline">\(r\)</span>, separated ones excluded.</li>
+</ul>
+<p>From this, the observed <span class="math inline">\(\mathbf{G}_O\)</span> is converted to the latent one <span class="math inline">\(\mathbf{G}_L\)</span> using the diagonal matrix <span class="math inline">\(\mathbf{D}\)</span> such as <span class="math inline">\((\mathbf{D})_{ii}\)</span> is the response scale factor <span class="math inline">\(c / \sqrt{1 - h^2_L}\)</span> for each categorical response, and <span class="math inline">\(1\)</span> for Gaussian responses:</p>
+<p><span class="math display">\[
+\mathbf{G}_L = \mathbf{D} \mathbf{G}_O \mathbf{D}
+\]</span></p>
+<p><span class="math inline">\(\mathbf{G}_L\)</span> is carried by copies of the random effects, <code>model.latent.random</code>, while <code>model.random</code> keeps the naive Gaussian estimates. The DL conversion is not available for a <code>fa</code> random effect, and requires <span class="math inline">\(h^2_L &lt; 1\)</span>.</p>
+<p>A last Newton optimisation then yields the final estimates for <span class="math inline">\(\tau_1, \tau_2, \dots \tau_{K-1}\)</span>, <span class="math inline">\(\beta_L\)</span> and <span class="math inline">\(u_L\)</span>.</p>
+</section>
+<section id="laplace" class="level3">
+<h3 class="anchored" data-anchor-id="laplace">Laplace approximation</h3>
+<p>Alternatively, <span class="pyreml">pyreml</span> offers the possibility to use Laplace approximation of <span class="math inline">\(\ell_{\text{REML}}\)</span>. Estimating <span class="math inline">\(\ell_P\)</span>, <span class="math inline">\(\mathbf{N}\)</span>, <span class="math inline">\(\mathbf{B}\)</span> and <span class="math inline">\(\mathbf{T}\)</span> requires a full <a href="#newton">Newton</a> optimisation at each evaluation of <span class="math inline">\(-2\ell_{\text{REML}}\)</span>:</p>
+<p><span class="math display">\[
+\begin{align}
+-2\ell_{\text{REML}} \approx &amp;-2\ell_P
++ \log|\mathbf{R}_L|
++ \log|\mathbf{G}_L|
++ (n_G - p - \kappa) \log(2\pi) \\
+&amp;+ \log\left|
+\begin{matrix}
+\mathbf{X}^\top \mathbf{N} \mathbf{X} &amp; \mathbf{X}^\top \mathbf{N} \mathbf{Z} &amp; \mathbf{X}^\top \mathbf{B} \\
+\mathbf{Z}^\top \mathbf{N} \mathbf{X} &amp; \mathbf{Z}^\top \mathbf{N} \mathbf{Z} + \mathbf{G}_L^{-1} &amp; \mathbf{Z}^\top \mathbf{B} \\
+\mathbf{B}^\top \mathbf{X} &amp; \mathbf{B}^\top \mathbf{Z} &amp; \mathbf{T}
+\end{matrix}
+\right|.
+\end{align}
+\]</span></p>
+<p>with <span class="math inline">\(n_G\)</span> the number of Gaussian observations and <span class="math inline">\(\kappa\)</span> the total number of thresholds.</p>
+<p>Substituting the <code>.REML</code> step, <code>.Laplace</code> estimates <span class="math inline">\(\mathbf{G}_L\)</span> and the Gaussian block of <span class="math inline">\(\mathbf{R}_L\)</span> using the <code>model.opti_REML</code> optimizer. Each evaluation starts its Newton optimisation from the solution of the previous one, and the gradient accounts for the dependency of <span class="math inline">\(\mathbf{N}\)</span>, <span class="math inline">\(\mathbf{B}\)</span> and <span class="math inline">\(\mathbf{T}\)</span> on that solution.</p>
+<p>Once the variances are estimated, the thresholds and fixed effects are those maximizing the Laplace approximation of the marginal likelihood at fixed variances <span class="citation" data-cites="lee_hierarchical_1996">(<a href="#ref-lee_hierarchical_1996" role="doc-biblioref">Lee &amp; Nelder, 1996</a>)</span>,</p>
+<p><span class="math display">\[
+p_v = \ell_P - \tfrac{1}{2} \log\left|\mathbf{Z}^\top \mathbf{N} \mathbf{Z} + \mathbf{G}_L^{-1}\right|,
+\]</span></p>
+<p>with <span class="math inline">\(u_L\)</span> at its mode given <span class="math inline">\(\beta_L\)</span> and <span class="math inline">\(\tau\)</span>. The joint mode of <span class="math inline">\(\ell_P\)</span> alone attenuates them for categorical responses; for Gaussian responses, both coincide. This estimation is a Newton optimisation on the thresholds and fixed effects, with the same step-halving and convergence rule as above; its convergence flag is <code>model.marginal_converged</code>.</p>
+</section>
+</section>
+<section id="aic" class="level2">
+<h2 class="anchored" data-anchor-id="aic">Akaike information criterion</h2>
+<p>Once the model is fitted, the Akaike information criterion (AIC) is computed in different ways depending on whether it was performed by <code>OLS</code>, <code>HMME</code> / <code>REML</code>, or the <a href="#laplace">Laplace</a> approximation. The AIC is available as attribute <code>AIC</code> and the AIC method is recorded as <code>AIC_meth</code>.</p>
+<p>The AIC should not be interpreted when dealing with categorical responses using the <a href="#dl">DL</a> approximation.</p>
+<p>These AICs should not be compared with each other. AIC computed post-OLS is designed for the exploration of fixed effects with no variance structure, and AIC computed post REML/HMME is designed for the investigation of the variance structure with a fixed <span class="math inline">\(\mathbf{X}\)</span> (<em>i.e.</em> a fixed <code>formula</code> in the model specification).</p>
 <p>AIC post OLS is computed using the likelihood, from the unbiased residual variance <span class="math inline">\(\sigma^2_R\)</span>:</p>
 <p><span class="math display">\[
 -2\ell_{\text{ML}} = n \log\left( \frac{n-p}{n} \sigma^2_R \right) + n + n \log(2\pi)
 \]</span></p>
 <p>and AIC post REML/HMME is computed using the restricted likelihood (<span class="math inline">\(-2\ell_{\text{REML}}\)</span>).</p>
-<p>In both cases, AIC is obtained by the addition of twice the total number of parameters (<span class="math inline">\(\beta\)</span>, and all independent variance parameters).</p>
+<p>In both cases, AIC is obtained by the addition of twice the total number of parameters (<span class="math inline">\(\beta\)</span> and all independent variance parameters).</p>
+<p>With the <a href="#laplace">Laplace</a> approximation, the AIC is computed from the approximated <span class="math inline">\(-2\ell_{\text{REML}}\)</span> (<code>AIC_meth = "Laplace"</code>); the thresholds are counted as parameters, and the residual parameters on the Gaussian responses only, the categorical residuals being fixed.</p>
 </section>
 <section id="monitoring" class="level2">
 <h2 class="anchored" data-anchor-id="monitoring">Monitoring</h2>
@@ -594,6 +744,7 @@ K_{31} &amp; K_{31} &amp; K_{32} &amp; K_{33}
 </tbody>
 </table>
 <p>L-BFGS drives the optimization and Adam steps in only to recover iterations the line search cannot complete; occasional Adam steps near a difficult region of the objective are expected.</p>
+<p>With the <a href="#laplace">Laplace</a> approximation, <code>model.opti_REML</code> records the Laplace objective instead, and the Newton optimisations report their own convergence flags, <code>model.newton_converged</code> (the last one run) and <code>model.marginal_converged</code>.</p>
 <p>As an illustration, the last iterations of an example model REML convergence:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode py code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> matplotlib.pyplot <span class="im">as</span> plt</span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>plt.plot(model.opti_REML.loss)</span>
@@ -610,6 +761,18 @@ K_{31} &amp; K_{31} &amp; K_{32} &amp; K_{33}
 </section>
 
 <div id="quarto-appendix" class="default"><section class="quarto-appendix-contents" role="doc-bibliography" id="quarto-bibliography"><h2 class="anchored quarto-appendix-heading">References</h2><div id="refs" class="references csl-bib-body hanging-indent" data-entry-spacing="0" data-line-spacing="2" role="list">
+<div id="ref-dempster_heritability_1950" class="csl-entry" role="listitem">
+Dempster, E. R., &amp; Lerner, I. M. (1950). <span>HERITABILITY</span> <span>OF</span> <span>THRESHOLD</span> <span>CHARACTERS</span>. <em>Genetics</em>, <em>35</em>(2), 212–236. <a href="https://doi.org/10.1093/genetics/35.2.212">https://doi.org/10.1093/genetics/35.2.212</a>
+</div>
+<div id="ref-foulley_prediction_1983" class="csl-entry" role="listitem">
+Foulley, J. L., Gianola, D., &amp; Thompson, R. (1983). Prediction of genetic merit from data on binary and quantitative variates with an application to calving difficulty, birth weight and pelvic opening. <em>Génétique, Sélection, Évolution</em>, <em>15</em>(3), 401. <a href="https://doi.org/10.1186/1297-9686-15-3-401">https://doi.org/10.1186/1297-9686-15-3-401</a>
+</div>
+<div id="ref-gianola_heritability_1979" class="csl-entry" role="listitem">
+Gianola, D. (1979). <span>HERITABILITY</span> <span>OF</span> <span>POLYCHOTOMOUS</span> <span>CHARACTERS</span>. <em>Genetics</em>, <em>93</em>(4), 1051–1055. <a href="https://doi.org/10.1093/genetics/93.4.1051">https://doi.org/10.1093/genetics/93.4.1051</a>
+</div>
+<div id="ref-gianola_sire_1983" class="csl-entry" role="listitem">
+Gianola, D. (1983). <em>Sire evaluation for ordered categorical data with a threshold model</em>.
+</div>
 <div id="ref-harville_maximum_1977" class="csl-entry" role="listitem">
 Harville, D. A. (1977). Maximum <span>Likelihood</span> <span>Approaches</span> to <span>Variance</span> <span>Component</span> <span>Estimation</span> and to <span>Related</span> <span>Problems</span>. <em>Journal of the American Statistical Association</em>, <em>72</em>(358), 320–338. <a href="https://doi.org/10.1080/01621459.1977.10480998">https://doi.org/10.1080/01621459.1977.10480998</a>
 </div>
@@ -618,6 +781,9 @@ Henderson, C. R. (1975). Best linear unbiased estimation and prediction under a 
 </div>
 <div id="ref-kingma_adam_2017" class="csl-entry" role="listitem">
 Kingma, D. P., &amp; Ba, J. (2017). <em>Adam: <span>A</span> <span>Method</span> for <span>Stochastic</span> <span>Optimization</span></em>. arXiv. <a href="https://doi.org/10.48550/arXiv.1412.6980">https://doi.org/10.48550/arXiv.1412.6980</a>
+</div>
+<div id="ref-lee_hierarchical_1996" class="csl-entry" role="listitem">
+Lee, Y., &amp; Nelder, J. A. (1996). Hierarchical generalized linear models. <em>Journal of the Royal Statistical Society: Series B (Methodological)</em>, <em>58</em>(4), 619–678.
 </div>
 <div id="ref-liu_limited_1989" class="csl-entry" role="listitem">
 Liu, D. C., &amp; Nocedal, J. (1989). On the limited memory <span>BFGS</span> method for large scale optimization. <em>Mathematical Programming</em>, <em>45</em>(1-3), 503–528. <a href="https://doi.org/10.1007/BF01589116">https://doi.org/10.1007/BF01589116</a>
