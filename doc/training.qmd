@@ -29,11 +29,11 @@ or several responses; otherwise the fitting process stops at the OLS step.
 
 For [ordinal traits](ordinal.qmd) specifically, the two following options are ruled by the `laplace` argument of the `.fit()` method, that defaults to `True`:
 
-- When `.fit(laplace = True)` and if categorical responses are specified, then the REML step is replaced by a [Laplace approximation](#laplace) and the HMME step is replaced by a [Newton optimization](#newton).
+- When `.fit(laplace = True)` and if categorical responses are specified, then the REML step is replaced by a [Laplace approximation](#laplace), and the HMME step by the estimation of the thresholds and fixed effects on the [marginal likelihood](#laplace) followed by a [Newton optimization](#newton) of the random effects.
 
 - Otherwise, if categorical responses are specified then a `.DL()`, [Dempster-Lerner](#dl) (DL) final step converts the observed parameters of the categorical responses to the latent scale.
 
-When there is no variance parameter to estimate, `.fit(laplace = True)` reduces to the final Newton optimization, and `.fit(laplace = False)` to OLS followed by DL.
+When REML is not engaged, `.fit(laplace = True)` reduces to a [Newton optimization](#newton) of the thresholds and fixed effects, and `.fit(laplace = False)` to OLS followed by DL.
 
 ### Numerical resolution
 
@@ -48,7 +48,7 @@ where the `float32` warm-up is not useful.
 - `"float"`: all three steps run in `float32`. Fastest, but all outputs
 are single-precision and in some cases the REML solver can go off-track badly.
 
-With categorical responses, the same strategy applies, `.Laplace()` taking the place of `.REML()` and the final Newton optimization that of `.HMME()`.
+With categorical responses, the same strategy applies: with the Laplace approximation, `.Laplace()` takes the place of `.REML()` and the final estimation of the thresholds, fixed and random effects that of `.HMME()`; with DL, `.DL()` follows `.HMME()`.
 
 ## Ordinary least square {#ols}
 
@@ -460,7 +460,7 @@ This convention overrides the `Residual` specified by the user, whatever its str
 Unless an `init` is given, the corresponding parameters start at a variance of $1$ and a covariance of $0$. With the Laplace approximation they carry no information, and `model.residual.variance` should not be read for the categorical responses.
 
 A fixed effect level (indicator column of $\mathbf{X}$) whose observations of a categorical response all fall in its lowest or highest category is separated: its effect is infinite, and these observations carry no information on the other parameters.
-Such a level is detected when the model is built, with a warning: it is dropped from the latent model together with its observations of that response, and its estimate is reported as `NaN`.
+Such a level is detected when the model is built, with a warning: it is dropped from the latent model together with its observations of that response, and its estimate is reported as `NaN`, as are its row and column of `model.EEV` with the Laplace approximation.
 If these observations were the only ones in that extreme category, the category leaves the latent model too, and its threshold is reported as `NaN`.
 
 ### Newton optimisation {#newton}
@@ -547,7 +547,7 @@ $$
 y \sim \mathcal{N}(\mathbf{X}\beta_O, \mathbf{Z} \mathbf{G}_O \mathbf{Z}^\top + \mathbf{R}_O),
 $$
 
-and the model is solved using [REML](#reml) and [HMME](#hmme) (or [OLS](#ols) alone when there is no variance parameter to estimate). 
+and the model is solved using [REML](#reml) and [HMME](#hmme) (or [OLS](#ols) alone when REML is not engaged). 
 Then, the variances are converted to the latent scale using the Dempster-Lerner (DL) approximation [@dempster_heritability_1950; @gianola_heritability_1979] with residual variance scaled to `1`, and all parameters are converted to the latent scale with a [Newton](#newton) optimization.
 
 For each categorical response $r$:
@@ -562,7 +562,7 @@ For each categorical response $r$:
 
   - The latent share $h^2_{L}$, originally the heritability, is here the total share of all random effects together, computed as
   $h^2_{L} = \frac{c^2}{n_r} \operatorname{tr}\left( \mathbf{Z}_r \mathbf{G}_O \mathbf{Z}_r^\top \right),$
-  with $\mathbf{Z}_r$ the rows of $\mathbf{Z}$ corresponding to response $r$, $\mathbf{G}_O$ the variance of all random effects, and $n_r$ the number of individuals observed for response $r$.
+  with $\mathbf{Z}_r$ the rows of $\mathbf{Z}$ corresponding to response $r$, $\mathbf{G}_O$ the variance of all random effects, and $n_r$ the number of observations of response $r$, separated ones excluded.
 
 From this, the observed $\mathbf{G}_O$ is converted to the latent one $\mathbf{G}_L$ using the diagonal matrix $\mathbf{D}$ such as $(\mathbf{D})_{ii}$ is the response scale factor $c / \sqrt{1 - h^2_L}$ for each categorical response, and $1$ for Gaussian responses:
 
@@ -609,14 +609,15 @@ $$
 
 with $u_L$ at its mode given $\beta_L$ and $\tau$.
 The joint mode of $\ell_P$ alone attenuates them for categorical responses; for Gaussian responses, both coincide.
+This estimation is a Newton optimisation on the thresholds and fixed effects, with the same step-halving and convergence rule as above; its convergence flag is `model.marginal_converged`.
 
 ## Akaike information criterion {#aic}
 
-Once the model is fitted, the Akaike information criterion (AIC) is computed in two different ways depending on whether it was performed by `OLS` or `HMME` / `REML`. The AIC is available as attribute `AIC` and the AIC method is recorded as `AIC_meth`. 
+Once the model is fitted, the Akaike information criterion (AIC) is computed in different ways depending on whether it was performed by `OLS`, `HMME` / `REML`, or the [Laplace](#laplace) approximation. The AIC is available as attribute `AIC` and the AIC method is recorded as `AIC_meth`. 
 
 The AIC should not be interpreted when dealing with categorical responses using the [DL](#dl) approximation.
 
-These two AICs should not be compared with each other.
+These AICs should not be compared with each other.
 AIC computed post-OLS is designed for the exploration of fixed effects with no variance structure, and AIC computed post REML/HMME is designed for the  investigation of the variance structure with a fixed $\mathbf{X}$ (*i.e.* a fixed `formula` in the model specification).
 
 AIC post OLS is computed using the likelihood, from the unbiased residual variance $\sigma^2_R$:
@@ -644,7 +645,7 @@ The fit can be followed through the REML objective recorded at each iteration an
 L-BFGS drives the optimization and Adam steps in only to recover iterations the line search cannot complete; occasional Adam steps near a difficult region of the
 objective are expected.
 
-With the [Laplace](#laplace) approximation, `model.opti_REML` records the Laplace objective instead.
+With the [Laplace](#laplace) approximation, `model.opti_REML` records the Laplace objective instead, and the Newton optimisations report their own convergence flags, `model.newton_converged` (the last one run) and `model.marginal_converged`.
 
 As an illustration, the last iterations of an example model REML convergence:
 
