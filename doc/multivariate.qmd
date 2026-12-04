@@ -265,4 +265,4 @@ plt.show()
 
 This yields a correlation circle allowing direct interpretation of the factorial axes, and a dendrogram clustering the responses with regards to the random effect.
 
-![](img/fa.png){fig-align="center"}
+![](img/fa.png){fig-align="center" width="800px"}

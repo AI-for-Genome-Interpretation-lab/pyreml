@@ -36,7 +36,7 @@ pip install ./pyreml
 
 ## The model
 
-[pyreml]{.pyreml} fits the linear mixed model:
+**pyreml** fits the linear mixed model:
 
 $$
 \mathbf{y} = \mathbf{X}\mathbf{\beta} + \mathbf{Z}\mathbf{u} + \mathbf{r},
@@ -46,16 +46,81 @@ $$
 \mathbf{r} \sim \mathcal{N}(\mathbf{0}, \mathbf{R}),
 $$
 
-where $\mathbf{X}$ and $\mathbf{Z}$ are the incidence matrices of the fixed
-effects $\mathbf{\beta}$ and the random effects $\mathbf{u}$, and
-$\mathbf{G}$ and $\mathbf{R}$ are the covariances of $\mathbf{u}$ and
-$\mathbf{r}$. These two covariances are assembled from the structures declared by
-the user (see [Variance structures](variance_structures.qmd)).
+where $\mathbf{X}$ and $\mathbf{Z}$ are the incidence matrices of the fixed effects $\mathbf{\beta}$ and the random effects $\mathbf{u}$, and $\mathbf{G}$ and $\mathbf{R}$ are the covariances of $\mathbf{u}$ and $\mathbf{r}$.
+These two covariances are assembled from the structures declared by the user.
 
-## Example
+### Variance structures
 
-As an illustrative example, let's realize the genetic analysis of
-the `larix` dataset, using the genetic helpers provided by [pyreml]{.pyreml}.
+**pyreml** decomposes each random effect $\mathbf{a}$ (and the residual) with a Kronecker product:
+
+$$
+\mathbf{a} \sim \mathcal{N}(\mathbf{0}, \mathbf{G_a}),
+\qquad
+\mathbf{G_a} = \mathbf{\Sigma_a} \otimes \mathbf{K_a},
+$$
+
+where:
+
+- $\mathbf{\Sigma_a}$ is the **left-hand** factor, *i.e.* the covariance *across the components* of the effect,
+
+- $\mathbf{K_a}$ is the **right-hand** factor, *i.e.* the covariance *across its levels*.
+
+The two factors are set independently, through `left_hand` and `right_hand` arguments of the `Random` and `Residual` objects.
+
+The philosophy behind this parameterization is to provide a simple, flexible and unified framework for a large variety of use cases, such as:
+
+- multivariate (multiple response) analysis,
+- random regression and random factors,
+- heteroscedasticity from a user-defined specification.
+
+### Factor-analytic
+
+Large and dense $\mathbf{\Sigma_a}$ can be approximated by the direct estimation of their principal components, using the Factor-analytic (FA) approach:
+
+$$
+\mathbf{\Sigma_a} = \mathbf{Q_a}\mathbf{\Lambda_a}\mathbf{Q_a}^\top
++ \mathbf{\Psi_a},
+$$
+
+with:
+
+- $\mathbf{Q_a}$ the principal axes,
+- $\mathbf{\Lambda_a}$ the equivalent of eigen-value associated with each axis,
+- $\mathbf{\Psi_a}$ the specificity, *i.e.* a diagonal matrix with the remaining variance.
+
+The first goal of the FA model is to reduce the number of parameters to estimate.
+On the other hand, the direct inference on the latent factorial structure can also be seen as a data-mining tool:
+
+![](img/fa.png){fig-align="center" width="800px"}
+
+### Categorical responses
+
+Using a Laplace approximation of the restricted likelihood, **pyreml** supports the analysis of binomial and ordinal responses using a probit link function:
+
+$$
+\Phi^{-1}(P(y \geq k | \mathbf{X}, \mathbf{Z})) =  \mathbf{X}\beta_L + \mathbf{Z}u_L - \mathbf{1}\tau_{k-1},
+$$
+
+with:
+
+- $\Phi^{-1}$ the probit function,
+- $k$ an observable category,
+- $\beta_L$ and $u_L$ the fixed and random effects on the latent, unobserved scale,
+- $\tau_1, \tau_2, \dots, \tau_{K-1}$ a series of thresholds estimated by the model.
+
+This generalized mixed model hence aims at modeling the probability of belonging to one or to another category:
+
+![](img/ordinal.png){fig-align="center" width="600px"}
+
+### Pure prediction
+
+**pyreml** enables prediction of unobserved levels of a structured random effect, for instance genomic prediction, or geospatial predictions:
+
+![](img/kriging.png){fig-align="center" width="400px"}
+
+## Illustrative example
+
+As an illustrative example, let's carry out the genetic analysis of the `larix` dataset, using the genetic helpers provided by [pyreml]{.pyreml}.
 This model provides a heteroscedastic structure to the residuals.
 
 ```python

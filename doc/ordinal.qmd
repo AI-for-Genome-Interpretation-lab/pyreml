@@ -109,7 +109,7 @@ plt.show()
 
 In this example, the model allows the prediction of pedigree-based BLUPs, and the BLUPs can be translated into the probability to belong to one of the 5 categories (1 is a very flexuous stem, 5 is a very straight tree) as illustrated in the following figure.
 
-![](img/ordinal.png){fig-align="center"}
+![](img/ordinal.png){fig-align="center" width="600px"}
 
 
 
