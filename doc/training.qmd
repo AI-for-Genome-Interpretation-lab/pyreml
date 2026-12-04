@@ -459,6 +459,10 @@ $$
 This convention overrides the `Residual` specified by the user, whatever its structure: the categorical rows and columns of $\mathbf{R}_O$ are simply discarded.
 Unless an `init` is given, the corresponding parameters start at a variance of $1$ and a covariance of $0$. With the Laplace approximation they carry no information, and `model.residual.variance` should not be read for the categorical responses.
 
+A fixed effect level (indicator column of $\mathbf{X}$) whose observations of a categorical response all fall in its lowest or highest category is separated: its effect is infinite, and these observations carry no information on the other parameters.
+Such a level is detected when the model is built, with a warning: it is dropped from the latent model together with its observations of that response, and its estimate is reported as `NaN`.
+If these observations were the only ones in that extreme category, the category leaves the latent model too, and its threshold is reported as `NaN`.
+
 ### Newton optimisation {#newton}
 
 The Newton optimisation computes the latent estimates and predictions [@gianola_sire_1983; @foulley_prediction_1983]:

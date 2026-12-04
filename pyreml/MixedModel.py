@@ -10,6 +10,7 @@ import torch
 import torch.nn as nn
 import math
 import time
+import warnings
 
 from .Optimizer import OptiMix, MAX_DIGITS
 from .GaussianComponents import Random, Residual
@@ -101,12 +102,40 @@ class MixedModel:
 
         X = block_diag(*[X_base[m] for m in masks])
 
-        # latent design: the thresholds take the role of the intercept, dropped if present
+        # latent design: the thresholds take the role of the intercept, dropped if
+        # present. An indicator column whose observations all sit in an extreme
+        # category is separated: its effect goes to infinity, where these
+        # observations carry no information (P = 1). The column is dropped from
+        # the latent design, its observations from the latent likelihood, and
+        # its estimate is reported as NaN.
         no_intercept = [i for i, name in enumerate(fixed_names) if name != "Intercept"]
-        X_L = block_diag(*[
-            X_base[m][:, no_intercept] if resp in categorical else X_base[m]
-            for resp, m in zip(response, masks)
-        ])
+        latent_cols, separated, separated_obs = [], {}, []
+        for resp, m in zip(response, masks):
+            Xr = X_base[m]
+            cols = no_intercept if resp in categorical else list(range(Xr.shape[1]))
+            rows = np.zeros(len(Xr), dtype=bool)
+            if resp in categorical:
+                yr = data.loc[m, resp].to_numpy()
+                sep = [
+                    j for j in cols
+                    if np.isin(Xr[:, j], (0, 1)).all() and Xr[:, j].any()
+                    and set(yr[Xr[:, j] == 1]) in ({1}, {yr.max()})
+                ]
+                for j in sep:
+                    rows |= Xr[:, j] == 1
+                cols = [j for j in cols if j not in sep]
+                if sep:
+                    separated[resp] = [fixed_names[j] for j in sep]
+                    warnings.warn(
+                        f"{resp}: {separated[resp]} only observed in an extreme category (separation): "
+                        f"estimated as NaN, their {int(rows.sum())} observations dropped from the latent model."
+                    )
+                    lost = {1, yr.max()} - set(yr[~rows])
+                    if lost:
+                        warnings.warn(f"{resp}: category {sorted(int(c) - 1 + categorical_base[resp] for c in lost)} only observed in separated levels: its threshold is NaN.")
+            latent_cols.append(cols)
+            separated_obs.append(rows)
+        X_L = block_diag(*[X_base[m][:, cols] for m, cols in zip(masks, latent_cols)])
 
         ## build Z and everything random related
         random_blocks = []
@@ -226,6 +255,9 @@ class MixedModel:
         mm.categorical = categorical
         mm.categorical_base = categorical_base
         mm.X_L = X_L
+        mm.latent_terms = [(resp, fixed_names[j]) for resp, cols in zip(response, latent_cols) for j in cols]
+        mm.separated = separated
+        mm.separated_obs = torch.as_tensor(np.concatenate(separated_obs), device=device)
         mm.tau = None
         mm.residual = residual
         mm.random = [rand for rand in random]
@@ -940,7 +972,7 @@ class MixedModel:
         L_R = torch.linalg.cholesky(self.latent.residual)
         Rinv = torch.cholesky_inverse(L_R)
         logdet_R = 2.0 * torch.sum(torch.log(torch.diagonal(L_R)))
-        e = (self._y - eta).index_fill(0, ic, 0.0)
+        e = (self._y - eta).index_fill(0, self._categorical_rows, 0.0)
         Rie = Rinv @ e
 
         # categorical observations: P = Phi(a) - Phi(b), a = eta - tau_{k-1}, b = eta - tau_k
@@ -966,6 +998,8 @@ class MixedModel:
 
         v = Rie.index_add(0, ic, d_eta[:, None])
         N = Rinv.index_put((ic, ic), N_c)
+        sep = torch.where(self.separated_obs)[0]
+        N = N.index_put((sep, sep), torch.zeros(len(sep), dtype=dt, device=dev))   # separated: no information
         B = (torch.zeros(n, kappa, dtype=dt, device=dev)
              .index_put((ic, lo), B_lo, accumulate=True)
              .index_put((ic, up), B_up, accumulate=True))
@@ -1037,16 +1071,27 @@ class MixedModel:
             if self.tau is None:
                 # thresholds from the marginal frequencies: tau_k = Phi^-1(P(y <= k))
                 cat = self.latent.categorical_obs
-                ic = torch.where(cat)[0]
-                resp = (self.w_grid // self.residual.L)[ic]
+                ic = torch.where(cat & ~self.separated_obs)[0]
+                self._categorical_rows = torch.where(cat)[0]
+                resp_all = self.w_grid // self.residual.L
+                resp = resp_all[ic]
                 k = self._y[ic, 0].long()
                 offset = torch.zeros_like(k)
                 K = torch.zeros_like(k)
                 taus = []
                 self._n_thresholds = []
+                self._threshold_slots = []
                 for name in self.categorical:
-                    obs = resp == self.response.index(name)
-                    K_r = int(k[obs].max())
+                    r = self.response.index(name)
+                    obs = resp == r
+                    # the separated observations may take an extreme category
+                    # away: its threshold is then not estimated, and the levels
+                    # left are shifted to start at 1
+                    K_full = int(self._y[resp_all == r, 0].max())
+                    lo, hi = int(k[obs].min()), int(k[obs].max())
+                    k[obs] = k[obs] - lo + 1
+                    K_r = hi - lo + 1
+                    self._threshold_slots.append((K_full - 1, list(range(lo - 1, hi - 1))))
                     offset[obs] = sum(self._n_thresholds)
                     K[obs] = K_r
                     counts = torch.bincount(k[obs], minlength=K_r + 1)[1:].to(dt)
@@ -1110,24 +1155,27 @@ class MixedModel:
             self.C_L = C
             se = torch.sqrt(torch.diagonal(C))
 
-            beta = self.beta_L.flatten()
-            terms = [
-                (resp, term)
-                for resp in self.response
-                for term in self.fixed_names
-                if not (resp in self.categorical and term == "Intercept")
-            ]
-            estimates = pd.DataFrame({
-                "response": [r for r, _ in terms],
-                "term": [t for _, t in terms],
-                "estimate": beta.tolist(),
-                "SE": se[:p].tolist(),
-                "t": (beta / se[:p]).tolist(),
-            })
+            fitted = dict(zip(self.latent_terms, zip(self.beta_L.flatten().tolist(), se[:p].tolist())))
+            estimates = pd.DataFrame(
+                [
+                    (resp, term, *fitted.get((resp, term), (np.nan, np.nan)))   # NaN: separated
+                    for resp in self.response
+                    for term in self.fixed_names
+                    if not (resp in self.categorical and term == "Intercept")
+                ],
+                columns = ["response", "term", "estimate", "SE"],
+            )
+            estimates["t"] = estimates["estimate"] / estimates["SE"]
 
             if self.latent.passthrough:
                 self.estimates = estimates
-                self.EEV = C[:p, :p].clone()
+                # padded with NaN for the separated terms, aligned with estimates
+                idx = torch.as_tensor(
+                    [i for i, key in enumerate(zip(estimates["response"], estimates["term"])) if key in fitted],
+                    dtype=torch.long, device=dev,
+                )
+                self.EEV = torch.full((len(estimates), len(estimates)), torch.nan, dtype=dt, device=dev)
+                self.EEV[idx[:, None], idx] = C[:p, :p]
                 residuals = (self._y - eta).flatten().masked_fill(self.latent.categorical_obs, torch.nan)
                 self.residual.format_residuals(residuals, self.w_grid)
             else:
@@ -1202,6 +1250,7 @@ class MixedModel:
                 L = torch.linalg.cholesky(0.5 * (LH[p:p + q, p:p + q] + LH[p:p + q, p:p + q].T))
                 logdet = 2.0 * torch.sum(torch.log(torch.diagonal(L)))
                 g_b, g_t = torch.autograd.grad(logdet, (b, t), allow_unused = True)
+            g_b = torch.zeros_like(beta) if g_b is None else g_b   # no latent fixed effect left
             g_t = torch.zeros_like(tau) if g_t is None else g_t
 
             LH, RH, L = LH.detach(), RH.detach(), L.detach()
@@ -1316,7 +1365,7 @@ class MixedModel:
             offset = 0
             for name, n_thr in zip(self.categorical, self._n_thresholds):
                 r = self.response.index(name)
-                obs = resp == r
+                obs = (resp == r) & ~self.separated_obs
                 tau = self.tau[offset: offset + n_thr]
                 offset += n_thr
                 dens = torch.sum(torch.exp(-0.5 * (tau[None, :] - eta[obs]) ** 2), dim=1) / math.sqrt(2 * math.pi)
@@ -1341,12 +1390,15 @@ class MixedModel:
         tau = self.tau.tolist()
         se = torch.sqrt(torch.diagonal(self.C_L)[self.C_L.shape[0] - kappa:]).tolist()
 
+        # NaN for the threshold of an extreme category taken away by separation
         rows = []
         offset = 0
-        for name, n_thr in zip(self.categorical, self._n_thresholds):
+        for name, (n_full, slots) in zip(self.categorical, self._threshold_slots):
             base = self.categorical_base[name]
-            rows += [(name, base + j, tau[offset + j], se[offset + j]) for j in range(n_thr)]
-            offset += n_thr
+            for j in range(n_full):
+                i = offset + slots.index(j) if j in slots else None
+                rows.append((name, base + j, np.nan if i is None else tau[i], np.nan if i is None else se[i]))
+            offset += len(slots)
 
         self.latent.thresholds = pd.DataFrame(
             rows, columns=["response", "threshold", "estimate", "SE"]
