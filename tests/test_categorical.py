@@ -54,6 +54,10 @@ FITS = [(s, m) for s in SCENARIOS for m in TOL if not (m == "dl" and s.endswith(
 # category): estimated as NaN by pyreml
 SEPARATED = {"bino1_h50": 1}
 
+## for multivariate only
+RESPONSES = ["y", "b", "g"]
+CATEGORICAL = ["y", "b"]
+
 def rmse(estimate, reference):
     estimate, reference = np.asarray(estimate, dtype=float), np.asarray(reference, dtype=float)
     return float(np.sqrt(np.mean((estimate - reference) ** 2)))
@@ -195,68 +199,81 @@ def test_categorical_laplace_retains_zero_residual_gradient():
     gradient, = torch.autograd.grad(model.Laplace_loss(), model.residual.log_S)
     torch.testing.assert_close(gradient, torch.zeros_like(gradient), rtol=0, atol=0)
 
-# @pytest.mark.parametrize("left_hand", ["diag", "full"])
-# def test_multivariate(left_hand):
-#     """
-#     Two categorical responses (ordinal, binary) and a Gaussian one, with
-#     diagonal random variance: the likelihood factorizes into the univariate
-#     ones, so the multivariate fit must give the univariate results. With a
-#     full residual, the latent convention overrides the categorical rows and
-#     columns, and the factorization must hold all the same.
-#     """
-#     df = load("ordinal_h50")
-#     df["b"] = (df["y"] >= 4).astype(int)                     # binary, coded 0-1
-#     rng = np.random.default_rng(0)
-#     groups = sorted(df["group"].unique())
-#     u = dict(zip(groups, rng.normal(size=len(groups))))
-#     blocks = {b: i / 4 for i, b in enumerate(sorted(df["block"].unique()))}
-#     df["g"] = 10 + df["block"].map(blocks) + df["group"].map(u) + rng.normal(size=len(df))
+def multivariate_data():
+    """ordinal_h50 on 4 blocks where every category is observed, plus a binary and a Gaussian response"""
+    df = load("ordinal_h50")
+    df = df[df["block"].isin(["B04", "B05", "B06", "B07"])].copy()
+    df["b"] = (df["y"] >= 4).astype(int)                     # binary, coded 0-1
+    rng = np.random.default_rng(0)
+    groups = sorted(df["group"].unique())
+    u = dict(zip(groups, rng.normal(size=len(groups))))
+    blocks = {b: i / 4 for i, b in enumerate(sorted(df["block"].unique()))}
+    df["g"] = 10 + df["block"].map(blocks) + df["group"].map(u) + rng.normal(size=len(df))
+    return df
 
-#     responses = ["y", "b", "g"]
-#     categorical = ["y", "b"]
 
-#     multi = MixedModel.from_dataframe(
-#         data        = df,
-#         response    = responses,
-#         categorical = categorical,
-#         fixed       = "1 + C(block)",
-#         random      = Random(unit = "group", left_hand = "diag"),
-#         residual    = Residual(left_hand = left_hand),
-#     ).fit(verbose = False)
+@pytest.fixture(scope="module", params=["laplace", "dl"])
+def univariate(request):
+    df = multivariate_data()
+    fits = {
+        r: MixedModel.from_dataframe(
+            data        = df,
+            response    = r,
+            categorical = r if r in CATEGORICAL else None,
+            fixed       = "1 + C(block)",
+            random      = Random(unit = "group"),
+        ).fit(laplace = request.param == "laplace", verbose = False)
+        for r in RESPONSES
+    }
+    return request.param, df, fits
 
-#     uni = {
-#         r: MixedModel.from_dataframe(
-#             data        = df,
-#             response    = r,
-#             categorical = r if r in categorical else None,
-#             fixed       = "1 + C(block)",
-#             random      = Random(unit = "group"),
-#         ).fit(verbose = False)
-#         for r in responses
-#     }
 
-#     def close(a, b):
-#         a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
-#         np.testing.assert_allclose(a, b, rtol = 1e-4, atol = 1e-4 * np.abs(b).max())
+@pytest.mark.parametrize("left_hand", ["diag", "full"])
+def test_multivariate(univariate, left_hand):
+    """
+    Two categorical responses (ordinal, binary) and a Gaussian one, with
+    diagonal random variance: the likelihood factorizes into the univariate
+    ones, so the multivariate fit must give the univariate results. With a
+    full residual, the latent convention overrides the categorical rows and
+    columns, and the factorization must hold all the same.
+    """
+    method, df, uni = univariate
+    if method == "dl" and left_hand == "full":
+        pytest.skip("DL approximation is stronger")
 
-#     assert multi.opti_REML.converged and multi.marginal_converged and multi.newton_converged
+    multi = MixedModel.from_dataframe(
+        data        = df,
+        response    = RESPONSES,
+        categorical = CATEGORICAL,
+        fixed       = "1 + C(block)",
+        random      = Random(unit = "group", left_hand = "diag"),
+        residual    = Residual(left_hand = left_hand),
+    ).fit(laplace = method == "laplace", verbose = False)
 
-#     sigma = np.diag(multi.latent.random[0].variance["sigma"])
-#     for i, r in enumerate(responses):
-#         close(sigma[i], uni[r].latent.random[0].variance["sigma"])
+    def close(a, b):
+        a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+        np.testing.assert_allclose(a, b, rtol = 1e-4, atol = 1e-4 * np.abs(b).max())
 
-#         est = multi.latent.estimates
-#         close(est.loc[est["response"] == r, "estimate"], uni[r].latent.estimates["estimate"])
+    assert multi.opti_REML.converged and multi.newton_converged
+    if method == "laplace":
+        assert multi.marginal_converged
 
-#         blup = multi.latent.random[0].table
-#         close(blup.loc[blup["response"] == r, "prediction"], uni[r].latent.random[0].table["prediction"])
+    sigma = np.diag(multi.latent.random[0].variance["sigma"])
+    for i, r in enumerate(RESPONSES):
+        close(sigma[i], uni[r].latent.random[0].variance["sigma"])
 
-#         if r in categorical:
-#             tau = multi.latent.thresholds
-#             assert tau.loc[tau["response"] == r, "threshold"].tolist() == uni[r].latent.thresholds["threshold"].tolist()
-#             close(tau.loc[tau["response"] == r, "estimate"], uni[r].latent.thresholds["estimate"])
+        est = multi.latent.estimates
+        close(est.loc[est["response"] == r, "estimate"], uni[r].latent.estimates["estimate"])
 
-#     # the Gaussian residual is the only free residual parameter
-#     close(np.atleast_2d(multi.residual.variance["sigma"])[2, 2], uni["g"].residual.variance["sigma"])
-#     close(multi.neg2loglik, sum(m.neg2loglik for m in uni.values()))
-#     assert multi.n_params == sum(m.n_params for m in uni.values())
+        blup = multi.latent.random[0].table
+        close(blup.loc[blup["response"] == r, "prediction"], uni[r].latent.random[0].table["prediction"])
+
+        if r in CATEGORICAL:
+            tau = multi.latent.thresholds
+            assert tau.loc[tau["response"] == r, "threshold"].tolist() == uni[r].latent.thresholds["threshold"].tolist()
+            close(tau.loc[tau["response"] == r, "estimate"], uni[r].latent.thresholds["estimate"])
+
+    # the Gaussian residual is the only free residual parameter
+    close(np.atleast_2d(multi.residual.variance["sigma"])[2, 2], uni["g"].residual.variance["sigma"])
+    close(multi.neg2loglik, sum(m.neg2loglik for m in uni.values()))
+    assert multi.n_params == sum(m.n_params for m in uni.values())
