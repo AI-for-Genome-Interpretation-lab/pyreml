@@ -973,12 +973,23 @@ class MixedModel:
             Z = self._Z if self._Z is not None else self.variance.Zv(torch.eye(self.q, dtype=dt, device=dev))
             eta = eta + Z @ uhat
 
-        # Gaussian observations: e = 0 on the categorical ones, where R_L is the identity
-        L_R = torch.linalg.cholesky(self.latent.residual)
-        Rinv = torch.cholesky_inverse(L_R)
-        logdet_R = 2.0 * torch.sum(torch.log(torch.diagonal(L_R)))
-        e = (self._y - eta).index_fill(0, self._categorical_rows, 0.0)
-        Rie = Rinv @ e
+        # With only categorical observations, R_L is the identity and e is zero.
+        # Keep the existing residual graph for calls with no random effects.
+        diagonal_latent = random and all(name in self.categorical for name in self.response)
+        if diagonal_latent:
+            logdet_R = gaussian_quad = eta.new_zeros(())
+            if torch.is_grad_enabled():
+                # Keep the explicit zero gradients of the masked residual parameters.
+                for param in self.residual.varparams:
+                    logdet_R = logdet_R + param["tensor"].reshape(-1)[:0].sum(dtype=dt)
+            Rie = torch.zeros_like(eta)
+        else:
+            L_R = torch.linalg.cholesky(self.latent.residual)
+            Rinv = torch.cholesky_inverse(L_R)
+            logdet_R = 2.0 * torch.sum(torch.log(torch.diagonal(L_R)))
+            e = (self._y - eta).index_fill(0, self._categorical_rows, 0.0)
+            Rie = Rinv @ e
+            gaussian_quad = torch.sum(e * Rie)
 
         # categorical observations: P = Phi(a) - Phi(b), a = eta - tau_{k-1}, b = eta - tau_k
         inf = torch.tensor(torch.inf, dtype=dt, device=dev)
@@ -1002,9 +1013,12 @@ class MixedModel:
         B_up = b_phi_b / P + d_eta * d_up
 
         v = Rie.index_add(0, ic, d_eta[:, None])
-        N = Rinv.index_put((ic, ic), N_c)
-        sep = torch.where(self.separated_obs)[0]
-        N = N.index_put((sep, sep), torch.zeros(len(sep), dtype=dt, device=dev))   # separated: no information
+        if diagonal_latent:
+            N = eta.new_zeros(n).index_copy(0, ic, N_c).masked_fill(self.separated_obs, 0.0)
+        else:
+            N = Rinv.index_put((ic, ic), N_c)
+            sep = torch.where(self.separated_obs)[0]
+            N = N.index_put((sep, sep), torch.zeros(len(sep), dtype=dt, device=dev))
         B = (torch.zeros(n, kappa, dtype=dt, device=dev)
              .index_put((ic, lo), B_lo, accumulate=True)
              .index_put((ic, up), B_up, accumulate=True))
@@ -1017,7 +1031,10 @@ class MixedModel:
              .index_add(0, lo, d_lo)
              .index_add(0, up, d_up))
 
-        f = -2.0 * torch.sum(torch.log(P)) + torch.sum(e * Rie)
+        f = -2.0 * torch.sum(torch.log(P)) + gaussian_quad
+        W = torch.cat([self._X_L, Z], dim=1) if random else self._X_L
+        WtNW = W.T @ (N[:, None] * W) if diagonal_latent else (W.T @ N) @ W
+        Wtv = W.T @ v
 
         if random:
             inv_logdets = [rand.varmeth_inv()() for rand in self.latent.random]
@@ -1025,14 +1042,10 @@ class MixedModel:
             logdet_G = sum(ld for _, ld in inv_logdets)
             Giu = Ginv @ uhat
             f = f + torch.sum(uhat * Giu)
-            W = torch.cat([self._X_L, Z], dim=1)
-            WtNW = W.T @ N @ W + torch.block_diag(torch.zeros(p, p, dtype=dt, device=dev), Ginv)
-            Wtv = W.T @ v - torch.cat([torch.zeros(p, 1, dtype=dt, device=dev), Giu])
+            WtNW = WtNW + torch.block_diag(torch.zeros(p, p, dtype=dt, device=dev), Ginv)
+            Wtv = Wtv - torch.cat([torch.zeros(p, 1, dtype=dt, device=dev), Giu])
         else:
             logdet_G = 0.0
-            W = self._X_L
-            WtNW = W.T @ N @ W
-            Wtv = W.T @ v
 
         WtB = W.T @ B
         LH = torch.cat([

@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import torch
+import torch
 
 from pyreml import MixedModel, Random, Residual
 
@@ -184,6 +185,15 @@ def test_separated_category():
     assert model.EEV.shape == (len(est), len(est))
     assert torch.isnan(model.EEV[row]).all() and torch.isnan(model.EEV[:, row]).all()
 
+def test_categorical_laplace_retains_zero_residual_gradient():
+    frame = pd.DataFrame({
+        "group": np.repeat(np.arange(4), 6),
+        "y": [0, 0, 0, 1, 1, 2, 0, 0, 1, 1, 2, 2, 0, 1, 1, 2, 2, 2, 0, 0, 1, 2, 2, 2],
+    })
+    model = MixedModel.from_dataframe(frame, "y", categorical="y", random=Random(unit="group"))
+    model.latent.laplace = True
+    gradient, = torch.autograd.grad(model.Laplace_loss(), model.residual.log_S)
+    torch.testing.assert_close(gradient, torch.zeros_like(gradient), rtol=0, atol=0)
 
 # @pytest.mark.parametrize("left_hand", ["diag", "full"])
 # def test_multivariate(left_hand):
