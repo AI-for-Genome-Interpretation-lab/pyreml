@@ -15,6 +15,7 @@ Random(
 ```
 
 These helpers are direct transpositions of established R tools.
+They return double precision torch tensors on the `device` argument (`"cpu"` by default).
 
 ## Additive relationship
 
