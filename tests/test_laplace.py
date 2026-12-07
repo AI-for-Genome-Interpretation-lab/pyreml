@@ -4,7 +4,10 @@ GBLUP must give the REML results.
 
 A GBLUP of DTF1 (meiosim, Arabidopsis, 1000 SNPs) is fitted twice from the same
 specification: once with .fit(), once with Laplace forced through the internal
-attributes (latent.laplace, then .Laplace() and the final .Newton()).
+attributes, along the path .fit() takes with Laplace: latent.laplace, .Laplace(),
+.marginal() (thresholds and fixed effects on the marginal likelihood, identical
+to the joint mode in the Gaussian case) and the final .Newton() on the random
+effects.
 """
 
 import numpy as np
@@ -57,7 +60,8 @@ def laplace(data):
     model = build(data)
     model.latent.laplace = True   # forces Laplace on a model without categorical response
     model.Laplace()
-    model.Newton(terminate = True)
+    model.marginal()
+    model.Newton(terminate = True, location = False)
     return model
 
 
@@ -69,6 +73,7 @@ def close(a, b):
 def test_converged(reml, laplace):
     assert reml.opti_REML.converged
     assert laplace.opti_REML.converged
+    assert laplace.marginal_converged
     assert laplace.newton_converged
 
 
