@@ -337,3 +337,35 @@ def test_blup_accuracy(fitted, ref, data):
     assert acc >= ref["blup_acc_min"], (
         f"BLUP accuracy {acc:.4f} below the floor {ref['blup_acc_min']}"
     )
+
+@pytest.mark.parametrize("with_environment", [False, True])
+def test_woodbury_likelihood_and_gradient_match_direct(with_environment):
+    individuals = np.arange(6)
+    rng = np.random.default_rng(42)
+    frame = pd.DataFrame({
+        "individual": np.repeat(individuals, 4),
+        "envt": np.tile(np.arange(4), len(individuals)),
+        "x": rng.normal(size=24),
+        "y": rng.normal(size=24),
+    })
+    K = 0.6 ** np.abs(np.subtract.outer(individuals, individuals))
+
+    def evaluate(smw):
+        random = [Random(
+            unit="individual", right_hand="str", covariance=K, matrix_index=list(individuals),
+        )]
+        if with_environment:
+            random.append(Random(unit="envt"))
+        model = MixedModel.from_dataframe(
+            frame, "y", fixed="1 + x", random=random, SMW=smw, device=DEVICE,
+        )
+        assert model.SMW is smw
+        assert model.residual.R_is_diagonal
+        loss = model.REML_loss()
+        loss.backward()
+        return loss.detach(), [param.grad for param in model.opti_REML.params]
+
+    direct_loss, direct_grads = evaluate(False)
+    woodbury_loss, woodbury_grads = evaluate(True)
+    torch.testing.assert_close(woodbury_loss, direct_loss, rtol=1e-10, atol=1e-10)
+    torch.testing.assert_close(woodbury_grads, direct_grads, rtol=1e-10, atol=1e-10)
