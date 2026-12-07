@@ -23,7 +23,6 @@ import numpy as np
 import pandas as pd
 import pytest
 import torch
-import torch
 
 from pyreml import MixedModel, Random, Residual
 
@@ -277,3 +276,37 @@ def test_multivariate(univariate, left_hand):
     close(np.atleast_2d(multi.residual.variance["sigma"])[2, 2], uni["g"].residual.variance["sigma"])
     close(multi.neg2loglik, sum(m.neg2loglik for m in uni.values()))
     assert multi.n_params == sum(m.n_params for m in uni.values())
+
+@pytest.mark.parametrize("name", ["ordinal_h50", "bino1_h50"])
+def test_diagonal_latent_matches_dense(name, monkeypatch):
+    """
+    With categorical responses only, penalized() takes a diagonal shortcut
+    (R_L = I). Forcing the dense path (a non-categorical response name makes
+    the shortcut condition fail) must give the same Laplace terms and the
+    same gradients. bino1_h50 carries a separated level.
+    """
+    model = MixedModel.from_dataframe(
+        data=load(name), response="y", categorical="y",
+        fixed="1 + C(block)", random=Random(unit="group"),
+    )
+    model.migrate(torch.double)
+    model.latent.laplace = True
+    model.Newton()                      # mode at the initial variances
+    params = list(model.opti_REML.params)
+
+    def evaluate():
+        f, LH, RH, logdet_R, logdet_G, eta = model.penalized(
+            model.beta_L, model.uhat_L, model.tau, True)
+        loss = f + logdet_R + logdet_G + torch.logdet(0.5 * (LH + LH.T))
+        grads = torch.autograd.grad(loss, params, allow_unused=True)
+        grads = [torch.zeros_like(p) if g is None else g for p, g in zip(params, grads)]
+        return [t.detach() for t in (f, LH, RH, logdet_R, eta)], loss.detach(), grads
+
+    diag_terms, diag_loss, diag_grads = evaluate()
+    monkeypatch.setattr(model, "response", model.response + ["__dense__"])
+    dense_terms, dense_loss, dense_grads = evaluate()
+
+    for a, b in zip(diag_terms, dense_terms):
+        torch.testing.assert_close(a, b, rtol=1e-10, atol=1e-10)
+    torch.testing.assert_close(diag_loss, dense_loss, rtol=1e-10, atol=1e-10)
+    torch.testing.assert_close(diag_grads, dense_grads, rtol=1e-10, atol=1e-10)

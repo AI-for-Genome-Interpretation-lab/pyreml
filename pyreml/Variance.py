@@ -736,8 +736,7 @@ class Capacitance(Solve):
             ZVir = self._project(self.ZtRir)
             ZViX = self._project(self.ZtRiX)
 
-        if self._w is None or self.L.dtype == torch.float32:
-            # Keep the existing dense and single-precision projection arithmetic.
+        if self._w is None:
             ZViZ = self._project(self.ZtRiZ)
         else:
             blocks = self.variance.random_blocks

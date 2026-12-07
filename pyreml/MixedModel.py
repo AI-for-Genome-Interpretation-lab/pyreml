@@ -975,7 +975,7 @@ class MixedModel:
 
         # With only categorical observations, R_L is the identity and e is zero.
         # Keep the existing residual graph for calls with no random effects.
-        diagonal_latent = random and all(name in self.categorical for name in self.response)
+        diagonal_latent = all(name in self.categorical for name in self.response)
         if diagonal_latent:
             logdet_R = gaussian_quad = eta.new_zeros(())
             if torch.is_grad_enabled():
