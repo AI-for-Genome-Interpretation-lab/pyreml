@@ -130,7 +130,7 @@
     "href": "kinships.html",
     "title": "Kinship matrices",
     "section": "",
-    "text": "Quantitative genetics is the craddle of mixed modeling, and pyreml tributes it with a handful of helpers dedicated to build genetic relatedness matrices. This matrices serve as right_hand=\"str\" known covariances, structuring the genetic random effects of biological units.\nThese helpers are direct transpositions of established R tools."
+    "text": "Quantitative genetics is the craddle of mixed modeling, and pyreml tributes it with a handful of helpers dedicated to build genetic relatedness matrices. This matrices serve as right_hand=\"str\" known covariances, structuring the genetic random effects of biological units.\nThese helpers are direct transpositions of established R tools. They return double precision torch tensors on the device argument (\"cpu\" by default)."
   },
   {
     "objectID": "kinships.html#additive-relationship",

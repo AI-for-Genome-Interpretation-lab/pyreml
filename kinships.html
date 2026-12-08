@@ -280,7 +280,7 @@ window.Quarto = {
 <span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    covariance   <span class="op">=</span> K,</span>
 <span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>    matrix_index <span class="op">=</span> ped[<span class="st">"id"</span>].tolist(),</span>
 <span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>These helpers are direct transpositions of established R tools.</p>
+<p>These helpers are direct transpositions of established R tools. They return double precision torch tensors on the <code>device</code> argument (<code>"cpu"</code> by default).</p>
 <section id="additive-relationship" class="level2">
 <h2 class="anchored" data-anchor-id="additive-relationship">Additive relationship</h2>
 <p>A pedigree helper <code>prepare_pedigree</code> is available. It expects a <a href="https://pandas.pydata.org/">pandas</a> DataFrame with columns <code>id</code>, <code>dam</code> and <code>sire</code> (parents may be missing). The preparation includes:</p>
