@@ -633,6 +633,7 @@ class Capacitance(Solve):
         self.residual = residual
         self._w: Optional[torch.Tensor] = None
         self.RinvZ: Optional[torch.Tensor] = None
+        self._Cinv: Optional[torch.Tensor] = None
 
         if structured:
             embed = variance.embed
@@ -696,11 +697,16 @@ class Capacitance(Solve):
         logdet_C = 2.0 * torch.sum(torch.log(torch.diagonal(self.L)))
 
         self.logdet_V = logdet_R + logdet_G + logdet_C
-        self.quad = (r.T @ self.Rir).squeeze() \
-            - (self.ZtRir.T @ torch.cholesky_solve(self.ZtRir, self.L)).squeeze()
+        rir = (r.T @ self.Rir).squeeze()
+        solved_r = torch.cholesky_solve(self.ZtRir, self.L)
+        self.quad = rir - (self.ZtRir.T @ solved_r).squeeze()
 
-        self.XtViX = X.T @ self.RiX \
-            - self.ZtRiX.T @ torch.cholesky_solve(self.ZtRiX, self.L)
+        XtRiX = X.T @ self.RiX
+        solved_X = torch.cholesky_solve(self.ZtRiX, self.L)
+        self.XtViX = XtRiX - self.ZtRiX.T @ solved_X
+        if self._w is not None:
+            # The diagonal-residual gradient reuses these solutions.
+            self._solved_r, self._solved_X = solved_r, solved_X
         self.k_reml = torch.logdet(self.XtViX)
         self.Lx = torch.linalg.cholesky(self.XtViX)
 
@@ -720,19 +726,30 @@ class Capacitance(Solve):
         """
         if self._w is not None:
             # diagonal R: Rinv Z x = w ⊙ (Z x), applied on the factored incidence
-            self._u = self.Rir - self._w * self.variance.Zv(
-                torch.cholesky_solve(self.ZtRir, self.L)
-            )
-            self._ViX = self.RiX - self._w * self.variance.Zv(
-                torch.cholesky_solve(self.ZtRiX, self.L)
-            )
+            self._u = self.Rir - self._w * self.variance.Zv(self._solved_r)
+            self._ViX = self.RiX - self._w * self.variance.Zv(self._solved_X)
+            ZVir = self.ZtRir - self.ZtRiZ @ self._solved_r
+            ZViX = self.ZtRiX - self.ZtRiZ @ self._solved_X
         else:
             self._u = self.Rir - self.RinvZ @ torch.cholesky_solve(self.ZtRir, self.L)
             self._ViX = self.RiX - self.RinvZ @ torch.cholesky_solve(self.ZtRiX, self.L)
+            ZVir = self._project(self.ZtRir)
+            ZViX = self._project(self.ZtRiX)
 
-        ZVir = self._project(self.ZtRir)
-        ZViX = self._project(self.ZtRiX)
-        ZViZ = self._project(self.ZtRiZ)
+        if self._w is None:
+            ZViZ = self._project(self.ZtRiZ)
+        else:
+            blocks = self.variance.random_blocks
+            if len(blocks) == 1 and blocks[0].comp.d == 1:
+                # One incidence column per observation makes Z' R⁻¹ Z diagonal.
+                # The residual grain also needs the capacitance inverse.
+                self._Cinv = torch.cholesky_inverse(self.L)
+                diag = self.ZtRiZ.diagonal()
+                ZViZ = self.ZtRiZ - diag[:, None] * self._Cinv * diag
+            else:
+                # Z' V⁻¹ Z = B - (L⁻¹ B)' (L⁻¹ B), with B = Z' R⁻¹ Z.
+                whitened_Z = torch.linalg.solve_triangular(self.L, self.ZtRiZ, upper=False)
+                ZViZ = torch.addmm(self.ZtRiZ, whitened_Z.T, whitened_Z, alpha=-1)
 
         return self._three_terms(
             ZViZ, ZVir, ZViX, torch.cholesky_inverse(self.Lx)
@@ -800,7 +817,7 @@ class Capacitance(Solve):
             # observation i supports columns off_e + j·L_e + lev_e[i], so its
             # diagonal element gathers Cinv at those column pairs — L L' = C is
             # the capacitance factor this solve was built on.
-            Cinv = torch.cholesky_inverse(self.L)
+            Cinv = self._Cinv if self._Cinv is not None else torch.cholesky_inverse(self.L)
             diag_Vi = w - w * w * self.variance._diag_ZCinvZ(Cinv)
 
             Ip = torch.eye(self.X.shape[1], dtype=self.L.dtype, device=self.L.device)

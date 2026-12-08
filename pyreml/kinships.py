@@ -1,5 +1,8 @@
 import numpy as np
 import pandas as pd
+import torch
+
+DTYPE = torch.float64
 
 def prepare_pedigree(pedigree):
 
@@ -35,7 +38,8 @@ def A_genomic(
         X,
         min_MAF: float = 0.05,
         max_missing: float = 0.1,
-        shrink: bool = False
+        shrink: bool = False,
+        device = "cpu",
     ) :
     '''
     This is a direct retranscription of the A_mat
@@ -46,44 +50,45 @@ def A_genomic(
         - shrink.method = "EJ"
     '''
 
+    X = torch.as_tensor(X, dtype=DTYPE, device=device)
     n = X.shape[0]
-    if np.nanmin(X) >= 0 and np.nanmax(X) > 1:
+    called = X[~torch.isnan(X)]
+    if called.min() >= 0 and called.max() > 1:
         raise ValueError(
             "X must be encoded -1, 0, 1 with np.nan for missing calls."
         )
 
-    frac_missing = np.isnan(X).mean(axis=0)
-    freq = np.nanmean(X + 1, axis=0) / 2
-    MAF = np.minimum(freq, 1 - freq)
+    frac_missing = torch.isnan(X).to(DTYPE).mean(dim=0)
+    freq = torch.nanmean(X + 1, dim=0) / 2
+    MAF = torch.minimum(freq, 1 - freq)
 
-    markers = np.where((MAF >= min_MAF) & (frac_missing <= max_missing))[0]
+    markers = torch.where((MAF >= min_MAF) & (frac_missing <= max_missing))[0]
     m = len(markers)
-    var_A = 2 * np.mean(freq[markers] * (1 - freq[markers]))
-    freq_mat = np.ones((n, 1)) @ freq[markers].reshape(1, -1)
-    W = X[:, markers] + 1 - 2 * freq_mat
+    var_A = 2 * torch.mean(freq[markers] * (1 - freq[markers]))
+    W = X[:, markers] + 1 - 2 * freq[markers]
 
     # imputation
-    W[np.isnan(W)] = 0
+    W[torch.isnan(W)] = 0
 
     if shrink:
-        Z = W - W.mean(axis=1, keepdims=True)
+        Z = W - W.mean(dim=1, keepdim=True)
         Z2 = Z ** 2
         S = (Z @ Z.T) / m
-        target = np.mean(np.diag(S)) * np.eye(n)
+        target = torch.diag(S).mean() * torch.eye(n, dtype=DTYPE, device=device)
         var_S = (Z2 @ Z2.T) / m**2 - S**2 / m
         b2 = var_S.sum()
         d2 = ((S - target) ** 2).sum()
-        delta = float(np.clip(b2 / d2, 0, 1))
+        delta = float(torch.clip(b2 / d2, 0, 1))
         print(f"Shrinkage intensity: {delta:.2f}")
         cov_W = target * delta + (1 - delta) * S
-        W_mean = W.mean(axis=1)
-        K = (cov_W + np.outer(W_mean, W_mean)) / var_A
+        W_mean = W.mean(dim=1)
+        K = (cov_W + torch.outer(W_mean, W_mean)) / var_A
     else:
         K = (W @ W.T) / var_A / m
 
     return K
 
-def A_pedigree(pedigree: pd.DataFrame) -> np.ndarray:
+def A_pedigree(pedigree: pd.DataFrame, device = "cpu") -> torch.Tensor:
     '''
     This is a direct retranscription of the makeD
     function from the R paclage: nadiv
@@ -184,24 +189,22 @@ def A_pedigree(pedigree: pd.DataFrame) -> np.ndarray:
             li[:k+1] = 0.0
 
     # --- Tinv and assembly ---
-    Tinv = np.eye(n)
-    for i in range(n):
-        if dam_idx[i] < n:
-            Tinv[i, dam_idx[i]] = -0.5
-        if sire_idx[i] < n:
-            Tinv[i, sire_idx[i]] = -0.5
+    Tinv = torch.eye(n, dtype=DTYPE, device=device)
+    for parent_idx in (dam_idx, sire_idx):
+        known = np.where(parent_idx < n)[0]
+        Tinv[known, parent_idx[known]] = -0.5
 
-    sqrt_dii_inv = np.diag(np.sqrt(1.0 / dii))
-    L = np.linalg.solve(sqrt_dii_inv @ Tinv, np.eye(n))
+    sqrt_dii_inv = torch.diag(torch.sqrt(1.0 / torch.as_tensor(dii, dtype=DTYPE, device=device)))
+    L = torch.linalg.solve(sqrt_dii_inv @ Tinv, torch.eye(n, dtype=DTYPE, device=device))
     A = L @ L.T
 
     # --- reorder to original pedigree order ---
     inv_sort = np.argsort(sort_idx)
-    A = A[np.ix_(inv_sort, inv_sort)]
+    A = A[inv_sort][:, inv_sort]
 
     return A
 
-def D_pedigree(pedigree: pd.DataFrame) -> np.ndarray:
+def D_pedigree(pedigree: pd.DataFrame, device = "cpu") -> torch.Tensor:
     '''
     This is a direct retranscription of the makeD
     function from the R paclage: nadiv
@@ -216,7 +219,8 @@ def D_pedigree(pedigree: pd.DataFrame) -> np.ndarray:
     the individual is treated as a founder (both
     parents missing)
     '''
-    A = A_pedigree(pedigree)
+    # the pair loop reads A element by element: kept in numpy, on CPU
+    A = A_pedigree(pedigree, "cpu").numpy()
 
     ped = pedigree.copy()
     ped.columns = ped.columns.str.lower()
@@ -254,4 +258,4 @@ def D_pedigree(pedigree: pd.DataFrame) -> np.ndarray:
                 D[j, k] = val
 
     np.fill_diagonal(D, 2.0 - np.diag(A))
-    return D
+    return torch.as_tensor(D, dtype=DTYPE, device=device)

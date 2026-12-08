@@ -16,6 +16,11 @@ _DECAY_RIGHT = ("dist", "eucl", "ar_iso", "ar_ani")  # exp(-decay), rate(s) > 0
 _LEFT_RES = Literal["iid", "diag", "full", "fa"]
 
 
+def as_double(x, device):
+    """Double tensor on device: a tensor is moved as is, anything else goes through numpy."""
+    return torch.as_tensor(x if isinstance(x, torch.Tensor) else np.asarray(x), dtype=torch.double, device=device)
+
+
 class GaussianComponent:
 
     def __init__(
@@ -1369,11 +1374,11 @@ class Random(GaussianComponent):
         # self.index now equals matrix_index for str/dist, so these already
         # align with self.index as-is: no permutation needed.
         if self.distance is not None:
-            self.distance = torch.as_tensor(np.asarray(self.distance), dtype=torch.double, device=device)
+            self.distance = as_double(self.distance, device)
         if self.covariance is not None:
-            self.covariance = torch.as_tensor(np.asarray(self.covariance), dtype=torch.double, device=device)
+            self.covariance = as_double(self.covariance, device)
         if self.precision is not None:
-            self.precision = torch.as_tensor(np.asarray(self.precision), dtype=torch.double, device=device)
+            self.precision = as_double(self.precision, device)
 
         self.init_varparams()         # -> self.varparams, self.log_S, (self.log_rho)
         self.uhat = torch.zeros(self.d * self.L, 1, dtype=torch.double, device=device)
@@ -1579,13 +1584,13 @@ class Random(GaussianComponent):
                 if self.right_hand == "str":
                     if covariance is None:
                         raise ValueError("`covariance` is required to predict with right_hand='str'.")
-                    K_full = torch.as_tensor(np.asarray(covariance), dtype=torch.double, device=self.device)
+                    K_full = as_double(covariance, self.device)
                 
                 else:  # dist
                     if distance is None:
                         raise ValueError("`distance` is required to predict with right_hand='dist'.")
                     K_full = self.build_K(
-                        distance=torch.as_tensor(np.asarray(distance), dtype=torch.double, device=self.device)
+                        distance=as_double(distance, self.device)
                     )
 
             train_set = set(train_levels)
@@ -1745,11 +1750,11 @@ class Residual(GaussianComponent):
         self.d = self.k * self.c
 
         if self.distance is not None:
-            self.distance = torch.as_tensor(np.asarray(self.distance), dtype=torch.double, device=self.device)
+            self.distance = as_double(self.distance, self.device)
         if self.covariance is not None:
-            self.covariance = torch.as_tensor(np.asarray(self.covariance), dtype=torch.double, device=self.device)
+            self.covariance = as_double(self.covariance, self.device)
         if self.precision is not None:
-            self.precision = torch.as_tensor(np.asarray(self.precision), dtype=torch.double, device=self.device)
+            self.precision = as_double(self.precision, self.device)
 
         self.init_varparams()         # -> self.varparams, self.log_S, (self.log_rho)
         return self.grid
