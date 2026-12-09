@@ -167,6 +167,10 @@ class TestAGenomic:
     def test_matches_reference(self, G, sim):
         np.testing.assert_allclose(G, sim["K_genomic"], atol=1e-10)
 
+    def test_int8_matches_reference(self, sim):
+        G8 = A_genomic(sim["X"].astype(np.int8), shrink=True)
+        np.testing.assert_allclose(G8, sim["K_genomic"], atol=1e-10)
+
 class TestHet:
     def test_environment_means(self, fitted_het, sim):
         raw = fitted_het.estimates["estimate"].tolist()
