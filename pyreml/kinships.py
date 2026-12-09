@@ -77,7 +77,8 @@ def A_genomic(
         sl = slice(start, start + chunk)
         Xb, miss = block(sl)
         lo, hi = min(lo, Xb.min().item()), max(hi, Xb.max().item())
-        fb = (Xb.sum(dim=0) / (~miss).sum(dim=0) + 1) / 2
+        called = (~miss).sum(dim=0)
+        fb = (Xb.sum(dim=0) + called) / called / 2
         kb = (torch.minimum(fb, 1 - fb) >= min_MAF) & (miss.to(DTYPE).mean(dim=0) <= max_missing)
         freq[sl], keep[sl] = fb, kb
         W_sum += Xb[:, kb].add_(1 - 2 * fb[kb]).masked_fill_(miss[:, kb], 0).sum(dim=1)
