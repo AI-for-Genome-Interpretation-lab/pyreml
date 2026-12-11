@@ -54,7 +54,7 @@ def mod_ols(df):
 
 
 @pytest.fixture(params=SOLVING, ids=SOLVING_IDS)
-def mod_lmm(df, request):
+def mod_lmm(df, request, profiling):
     smw, opti = request.param
     return MixedModel.from_dataframe(
         data=df,
@@ -69,7 +69,13 @@ def mod_lmm(df, request):
         structured_forward=opti,
         analytic_backward=opti,
         device = DEVICE,
+        profiling = profiling,
     ).fit(DTYPE, verbose  = False)
+
+
+@pytest.fixture(params=[True, False], ids=["profiled", "joint"])
+def profiling(request):
+    return request.param
 
 
 @pytest.fixture
@@ -81,13 +87,13 @@ def df_longitudinal():
 
 
 @pytest.fixture
-def mod_degenerate(df_longitudinal):
+def mod_degenerate(df_longitudinal, profiling):
     """
-    Over-parameterised random regression: the same unit carries a
+    Genetic + permanent environment random regression: the same unit carries a
     kinship-structured and an iid 1 + year term, on top of a year-heterogeneous
-    residual. The slope variance is split across competing structures, the
-    capacitance matrix becomes ill-conditioned, and the likelihood no longer
-    resolves a meaningful difference.
+    residual. Optimizing beta jointly with the variances drifts into an
+    ill-conditioned region and stalls: the fit must be flagged degenerate and
+    not converged. With beta profiled out, it converges cleanly.
     """
     ped = prepare_pedigree(df_longitudinal[["ID", "DAM", "SIRE"]])
     K = A_pedigree(ped)
@@ -118,6 +124,7 @@ def mod_degenerate(df_longitudinal):
             het_formula="C(year)",
         ),
         device=DEVICE,
+        profiling=profiling,
     ).fit(DTYPE, verbose=False)
 
 
@@ -267,11 +274,11 @@ class TestLMM:
 
 class TestGeneticAndPermanentEnvironment:
 
-    def test_degenerate_flag(self, mod_degenerate):
-        assert mod_degenerate.opti_REML.degenerate is True
+    def test_degenerate_flag(self, mod_degenerate, profiling):
+        assert mod_degenerate.opti_REML.degenerate is not profiling
 
-    def test_not_converged(self, mod_degenerate):
-        assert mod_degenerate.opti_REML.converged is False
+    def test_converged(self, mod_degenerate, profiling):
+        assert mod_degenerate.opti_REML.converged is profiling
 
 
 class TestPermanentEnvironment:
