@@ -361,13 +361,13 @@ class TestMultivariateStr:
     def test_SigmaA(self, request, mod_str):
         actual = mod_str.random[0].build_S().detach().cpu().numpy()
         expected = np.array(EXPECTED_STR["SigmaA"])
-        if mod_str.SMW and np.allclose(actual, expected, atol=0.05, rtol=0.05):
-            request.node.add_marker(
-                pytest.mark.xfail(
-                    reason="fullxfull SigmaA: Woodbury drifts a bit on the non-identifiability ridge",
-                    strict=False,
-                )
-            )
+        # if mod_str.SMW and np.allclose(actual, expected, atol=0.05, rtol=0.05):
+        #     request.node.add_marker(
+        #         pytest.mark.xfail(
+        #             reason="fullxfull SigmaA: Woodbury drifts a bit on the non-identifiability ridge",
+        #             strict=False,
+        #         )
+        #     )
         np.testing.assert_allclose(actual, expected, rtol=0.005) # !
 
     def test_SigmaR(self, mod_str):

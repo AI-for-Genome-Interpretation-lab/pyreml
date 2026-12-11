@@ -51,6 +51,7 @@ Each treatment now contributes one random component per patient, and the left-ha
 ## Illustration
 
 Let's realize a random regression on the `larix` illustrative dataset, modeling individual tree growth along years.
+Each tree carries two random regressions: a genetic one, structured by the pedigree kinship, and a permanent environment one, independent across trees.
 
 ::: {.scroll-cell}
 ```py
@@ -69,11 +70,25 @@ from pyreml import (
 df = df.copy()
 df["year"] = df["year"] - df["year"].min()
 
+# kinship
+ped = prepare_pedigree(df[["ID", "DAM", "SIRE"]])
+K = A_pedigree(ped)
+
 mod = MixedModel.from_dataframe(
     data     = df,
     response = "height",
     fixed    = "1 + year",
     random   = [
+        # genetic
+        Random(
+            unit         = "ID",
+            formula      = "1 + year",
+            left_hand    = "full",
+            right_hand   = "str",
+            covariance   = K,
+            matrix_index = ped["id"].tolist(),
+        ),
+        # permanent environment
         Random(
             unit         = "ID",
             formula      = "1 + year",
@@ -92,12 +107,17 @@ mod = MixedModel.from_dataframe(
 b = mod.estimates.set_index("term")["estimate"]
 b0, b1 = b["Intercept"], b["year"]
 
-# individual effects
-re = mod.random[0].table.pivot_table(
-    index   = "unit",
-    columns = "component",
-    values  = "prediction"
-)
+# individual effects: genetic + permanent environment
+# (ancestors without records only carry a genetic effect, and are dropped)
+g, pe = [
+    rand.table.pivot_table(
+        index   = "unit",
+        columns = "component",
+        values  = "prediction"
+    )
+    for rand in mod.random
+]
+re = (g + pe).dropna()
 
 yr  = np.linspace(df["year"].min(), df["year"].max(), 100)
 
@@ -132,11 +152,12 @@ def cov2cor(cov):
     std = np.sqrt(np.diag(cov))
     print(cov / np.outer(std, std))
 
-cov2cor(mod.random[0].variance["sigma"])
+cov2cor(mod.random[0].variance["sigma"]) # genetic
+cov2cor(mod.random[1].variance["sigma"]) # permanent environment
 ```
 :::
 
-Each individual ends up with specific random parameters for a regression.
+Each individual ends up with specific random parameters for a regression, split into a heritable part and a permanent environment part.
 Note that the residual variance was choose as year-specific, year being treated as a factor (`C(year)`) in the heteroscedasticity specification.
 
 ![](img/rr.png){fig-align="center"}

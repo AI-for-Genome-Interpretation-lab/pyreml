@@ -34,6 +34,7 @@ class MixedModel:
         structured_forward: bool | None = None,
         analytic_backward: bool | None = None,
         device: str = "cpu",
+        profiling: bool = True,
     ):
 
         response = [response] if isinstance(response, str) else list(response)
@@ -248,6 +249,7 @@ class MixedModel:
             q=q_random,
             do_REML=do_REML,
             device = device,
+            profiling = profiling,
         )
         mm.w_grid = w_grid
         mm.response = response
@@ -317,12 +319,12 @@ class MixedModel:
         varmeth_inv: Callable | None = None,
         do_REML: bool = True,
         device = "cpu",
-        profilage: bool = True,
+        profiling: bool = True,
     ):
         self.device = device
         # beta profiled out of the REML (GLS at each evaluation) rather than
         # optimized with the variance parameters; False for m2n2 and the tests
-        self._profilage = profilage
+        self._profiling = profiling
 
         if not all(p.is_leaf and p.requires_grad for p in params):
             raise ValueError("params must be a list of torch tensors with requires_grad=True")
@@ -363,7 +365,7 @@ class MixedModel:
         self.latent = Latent(self)
 
         self.opti_REML = OptiMix(
-            params = self.params if self._profilage else [self.beta, *self.params],
+            params = self.params if self._profiling else [self.beta, *self.params],
             compute_loss = self.REML_loss,
         )
         if self.q > 0:
@@ -733,7 +735,7 @@ class MixedModel:
     ):
         """
         Restricted maximum likelihood estimation of the variance components, beta
-        profiled out (or optimized with them, _profilage False)
+        profiled out (or optimized with them, _profiling False)
         - n_epoch: the number of epochs
         - criterion: debug only. Overrides the adaptive tolerance with a fixed
           absolute threshold on |delta -2logL|. Leave it to None in production.
@@ -763,7 +765,7 @@ class MixedModel:
         fresh leaf, so that Optimizer's loss.backward() stays valid while the
         parameter gradients come from the ghost loss instead.
         """
-        beta = (self.beta.detach() if self._profilage else self.beta).to(self.dtype)
+        beta = (self.beta.detach() if self._profiling else self.beta).to(self.dtype)
         r = self._y - self._X @ beta
         const = (self.n - self.p) * math.log(2 * math.pi)
 
@@ -798,7 +800,7 @@ class MixedModel:
                 solve = self.variance.direct_solve(
                     self._X, r, dense_V, self.structured_forward,
                 )
-            if self._profilage:
+            if self._profiling:
                 self.beta.data += solve.profile().to(self.beta.dtype)
             return solve
 
@@ -817,7 +819,7 @@ class MixedModel:
                 for tensor, grain in solve.grains():
                     ghost = ghost + (grain * tensor).sum()
                 ghost.backward()
-                if not self._profilage:
+                if not self._profiling:
                     self.beta.grad = solve.beta_grain().to(self.beta.dtype)
 
             loss = loss.requires_grad_(True)
