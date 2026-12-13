@@ -339,7 +339,11 @@ D_{kk} = 2 - A_{kk}.
 </section>
 <section id="genomic-relationship" class="level2">
 <h2 class="anchored" data-anchor-id="genomic-relationship">Genomic relationship</h2>
-<p>The genomic relationship matrix <code>A_genomic</code> transposes the <strong>A.mat</strong> function of the R package <a href="https://cran.r-project.org/package=rrBLUP">rrBLUP</a>. It builds a genomic relationship matrix from a <a href="https://numpy.org/">numpy</a> marker matrix <code>X</code> of a diploid species, coded <span class="math inline">\(-1, 0, 1\)</span>; with individuals in rows, markers in columns.</p>
+<p>The genomic relationship matrix <code>A_genomic</code> transposes the <strong>A.mat</strong> function of the R package <a href="https://cran.r-project.org/package=rrBLUP">rrBLUP</a>. It builds a genomic relationship matrix from a <a href="https://numpy.org/">numpy</a> marker matrix <code>X</code> of a diploid species, coded <span class="math inline">\(-1, 0, 1\)</span>; with individuals in rows, markers in columns. Several dtypes are accepted, each with its own missing call code:</p>
+<ul>
+<li><p>floating point (<code>float32</code>, <code>float64</code>): missing calls are <code>np.nan</code>,</p></li>
+<li><p>signed integers (<code>int8</code>, <code>int16</code>, <code>int32</code>, <code>int64</code>): missing calls are <code>-128</code> or <code>127</code>. The latter is what <code>-128</code> becomes when an <code>int8</code> matrix coded <span class="math inline">\(0, 1, 2\)</span> is shifted by <span class="math inline">\(-1\)</span>.</p></li>
+</ul>
 <p>Relatedness is computed using VanRaden <span class="citation" data-cites="vanraden_efficient_2008">(<a href="#ref-vanraden_efficient_2008" role="doc-biblioref">2008</a>)</span> approach. Setting <code>shrink=True</code> applies the Endelman–Jannink <span class="citation" data-cites="endelman_shrinkage_2012">(<a href="#ref-endelman_shrinkage_2012" role="doc-biblioref">2012</a>)</span> shrinkage for conditionning the matrix.</p>
 <p>As an illustration, let’s realize the naive simulation of an SNP genotype matrix from the pedigree relatedness.</p>
 <div class="scroll-cell">
