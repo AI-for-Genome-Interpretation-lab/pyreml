@@ -551,6 +551,19 @@ class Solve:
         """
         return P - u @ u.T - W @ Mt @ W.T
 
+    def gls(self, XtViX: torch.Tensor, XtVir: torch.Tensor) -> torch.Tensor:
+        """
+        Profiles beta out: delta = (X'V⁻¹X)⁻¹X'V⁻¹r moves r to its GLS value
+        r - X delta, and quad becomes (r - X delta)'V⁻¹(r - X delta), expanded
+        rather than simplified so that delta, held constant, leaves the gradient
+        in theta exact on the autograd path too (envelope theorem). The caller
+        shifts its own r-dependent terms by delta.
+        """
+        delta = torch.linalg.solve(XtViX.detach(), XtVir.detach())
+        self.quad = self.quad - 2.0 * (delta.T @ XtVir).squeeze() + (delta.T @ XtViX @ delta).squeeze()
+        self.r = self.r - self.X @ delta
+        return delta
+
     def beta_grain(self) -> torch.Tensor:
         """
         dl/dbeta = -2 X'V-inverse r. beta is the only parameter not reachable
@@ -587,7 +600,12 @@ class DirectSolve(Solve):
 
         self.logdet_V = 2.0 * torch.sum(torch.log(torch.diag(self.L)))
         self.quad = (M.T @ M).squeeze()
-        self.k_reml = torch.logdet(X.T @ torch.cholesky_solve(X, self.L))
+        self._ViX = torch.cholesky_solve(X, self.L)
+        self.XtViX = X.T @ self._ViX
+        self.k_reml = torch.logdet(self.XtViX)
+
+    def profile(self) -> torch.Tensor:
+        return self.gls(self.XtViX, self._ViX.T @ self.r)
 
     def gradient_matrix(self) -> torch.Tensor:
         """
@@ -704,13 +722,20 @@ class Capacitance(Solve):
         XtRiX = X.T @ self.RiX
         solved_X = torch.cholesky_solve(self.ZtRiX, self.L)
         self.XtViX = XtRiX - self.ZtRiX.T @ solved_X
-        if self._w is not None:
-            # The diagonal-residual gradient reuses these solutions.
-            self._solved_r, self._solved_X = solved_r, solved_X
+        # reused by profile() and by the diagonal-residual gradient
+        self._solved_r, self._solved_X = solved_r, solved_X
         self.k_reml = torch.logdet(self.XtViX)
         self.Lx = torch.linalg.cholesky(self.XtViX)
 
         self._ViX: Optional[torch.Tensor] = None
+
+    def profile(self) -> torch.Tensor:
+        XtVir = self.RiX.T @ self.r - self.ZtRiX.T @ self._solved_r
+        delta = self.gls(self.XtViX, XtVir)
+        self.Rir = self.Rir - self.RiX @ delta
+        self.ZtRir = self.ZtRir - self.ZtRiX @ delta
+        self._solved_r = self._solved_r - self._solved_X @ delta
+        return delta
 
     def _project(self, ZtRiM: torch.Tensor) -> torch.Tensor:
         """Z'V⁻¹M = Z'R⁻¹M − (Z'R⁻¹Z)C⁻¹(Z'R⁻¹M), the Woodbury projection."""

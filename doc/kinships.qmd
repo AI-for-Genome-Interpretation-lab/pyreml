@@ -93,6 +93,11 @@ plt.show()
 
 The genomic relationship matrix `A_genomic` transposes the **A.mat** function of the R package [rrBLUP](https://cran.r-project.org/package=rrBLUP).
 It builds a genomic relationship matrix from a [numpy](https://numpy.org/) marker matrix `X` of a diploid species, coded $-1, 0, 1$; with individuals in rows, markers in columns.
+Several dtypes are accepted, each with its own missing call code:
+
+- floating point (`float32`, `float64`): missing calls are `np.nan`,
+
+- signed integers (`int8`, `int16`, `int32`, `int64`): missing calls are `-128` or `127`. The latter is what `-128` becomes when an `int8` matrix coded $0, 1, 2$ is shifted by $-1$.
 
 Relatedness is computed using VanRaden [-@vanraden_efficient_2008] approach.
 Setting `shrink=True` applies the Endelman–Jannink [-@endelman_shrinkage_2012] shrinkage for conditionning the matrix.

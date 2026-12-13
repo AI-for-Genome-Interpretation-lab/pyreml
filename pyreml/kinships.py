@@ -3,6 +3,7 @@ import pandas as pd
 import torch
 
 DTYPE = torch.float64
+MISSING = (-128, 127)
 
 def prepare_pedigree(pedigree):
 
@@ -39,54 +40,85 @@ def A_genomic(
         min_MAF: float = 0.05,
         max_missing: float = 0.1,
         shrink: bool = False,
+        chunk: int = 10_000,
         device = "cpu",
     ) :
     '''
     This is a direct retranscription of the A_mat
     function from the R paclage: rrBLUP
     X is a diploid species SNP matrix encoded: -1, 0, 1
+    Missing calls are np.nan in a float X, and -128
+    or 127 in an integer X (e.g. int8): 127 is what
+    -128 wraps to when an int8 0, 1, 2 is shifted by -1.
+    X is read by blocks of `chunk` markers: it may stay
+    on CPU in a compact dtype, only one block at a time
+    is cast to float64 and sent to `device`.
     the following parameters are fixed:
         - impute.method = "mean"
         - shrink.method = "EJ"
     '''
 
-    X = torch.as_tensor(X, dtype=DTYPE, device=device)
-    n = X.shape[0]
-    called = X[~torch.isnan(X)]
-    if called.min() >= 0 and called.max() > 1:
+    n, p = X.shape
+
+    def block(sl):
+        Xb = torch.as_tensor(X[:, sl], device=device)
+        if Xb.is_floating_point():
+            miss = torch.isnan(Xb)
+        else:
+            miss = torch.isin(Xb, torch.tensor(MISSING, dtype=Xb.dtype, device=device))
+        return Xb.masked_fill(miss, 0).to(DTYPE), miss
+
+    # first pass: marker filters, frequencies and row means of W
+    freq = torch.empty(p, dtype=DTYPE, device=device)
+    keep = torch.empty(p, dtype=torch.bool, device=device)
+    W_sum = torch.zeros(n, dtype=DTYPE, device=device)
+    lo, hi = float("inf"), -float("inf")
+    for start in range(0, p, chunk):
+        sl = slice(start, start + chunk)
+        Xb, miss = block(sl)
+        lo, hi = min(lo, Xb.min().item()), max(hi, Xb.max().item())
+        called = (~miss).sum(dim=0)
+        fb = (Xb.sum(dim=0) + called) / called / 2
+        kb = (torch.minimum(fb, 1 - fb) >= min_MAF) & (miss.to(DTYPE).mean(dim=0) <= max_missing)
+        freq[sl], keep[sl] = fb, kb
+        W_sum += Xb[:, kb].add_(1 - 2 * fb[kb]).masked_fill_(miss[:, kb], 0).sum(dim=1)
+
+    if lo >= 0 and hi > 1:
         raise ValueError(
-            "X must be encoded -1, 0, 1 with np.nan for missing calls."
+            "X must be encoded -1, 0, 1 with np.nan (float) or -128 / 127 (integer) for missing calls."
         )
 
-    frac_missing = torch.isnan(X).to(DTYPE).mean(dim=0)
-    freq = torch.nanmean(X + 1, dim=0) / 2
-    MAF = torch.minimum(freq, 1 - freq)
+    m = int(keep.sum())
+    var_A = 2 * torch.mean(freq[keep] * (1 - freq[keep]))
+    W_mean = W_sum / m
 
-    markers = torch.where((MAF >= min_MAF) & (frac_missing <= max_missing))[0]
-    m = len(markers)
-    var_A = 2 * torch.mean(freq[markers] * (1 - freq[markers]))
-    W = X[:, markers] + 1 - 2 * freq[markers]
-
-    # imputation
-    W[torch.isnan(W)] = 0
+    # second pass: K = Z Z' / m, Z being W centered on its row means
+    K = torch.zeros(n, n, dtype=DTYPE, device=device)
+    sum_q2 = 0.0
+    for start in range(0, p, chunk):
+        sl = slice(start, start + chunk)
+        Xb, miss = block(sl)
+        kb, fb = keep[sl], freq[sl]
+        Z = Xb[:, kb].add_(1 - 2 * fb[kb]).masked_fill_(miss[:, kb], 0).sub_(W_mean[:, None])
+        K.addmm_(Z, Z.T)
+        if shrink:
+            sum_q2 += Z.square_().sum(dim=0).square_().sum()
+    K /= m
 
     if shrink:
-        Z = W - W.mean(dim=1, keepdim=True)
-        Z2 = Z ** 2
-        S = (Z @ Z.T) / m
-        target = torch.diag(S).mean() * torch.eye(n, dtype=DTYPE, device=device)
-        var_S = (Z2 @ Z2.T) / m**2 - S**2 / m
-        b2 = var_S.sum()
-        d2 = ((S - target) ** 2).sum()
+        # Endelman & Jannink, with the sums over n x n matrices in closed form:
+        # sum(Z2 Z2') = sum_k (sum_i z_ik^2)^2 and sum((S - mu I)^2) = sum(S^2) - tr(S)^2 / n
+        tr = K.diagonal().sum()
+        sum_S2 = torch.linalg.vector_norm(K) ** 2
+        b2 = sum_q2 / m**2 - sum_S2 / m
+        d2 = sum_S2 - tr**2 / n
         delta = float(torch.clip(b2 / d2, 0, 1))
         print(f"Shrinkage intensity: {delta:.2f}")
-        cov_W = target * delta + (1 - delta) * S
-        W_mean = W.mean(dim=1)
-        K = (cov_W + torch.outer(W_mean, W_mean)) / var_A
-    else:
-        K = (W @ W.T) / var_A / m
+        K.mul_(1 - delta)
+        K.diagonal().add_(delta * tr / n)
 
-    return K
+    # W W' / m = Z Z' / m + W_mean W_mean'
+    return K.addr_(W_mean, W_mean).div_(var_A)
 
 def A_pedigree(pedigree: pd.DataFrame, device = "cpu") -> torch.Tensor:
     '''

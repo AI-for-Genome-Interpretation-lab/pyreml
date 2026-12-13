@@ -90,6 +90,29 @@ class NumelProbe(TorchDispatchMode):
         return out
 
 
+class AllocationProbe(TorchDispatchMode):
+    """Shapes of the fresh tensors produced by aten ops.
+
+    Views and in-place ops share the storage of one of their inputs and are not
+    recorded: what remains is what was actually allocated.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.shapes = []
+
+    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        out = func(*args, **(kwargs or {}))
+        inputs = {
+            t.untyped_storage().data_ptr()
+            for t in tree_leaves((args, kwargs)) if isinstance(t, torch.Tensor)
+        }
+        for leaf in tree_leaves(out):
+            if isinstance(leaf, torch.Tensor) and leaf.untyped_storage().data_ptr() not in inputs:
+                self.shapes.append(tuple(leaf.shape))
+        return out
+
+
 @pytest.fixture(scope="session")
 def ref():
     with open(REF_JSON) as f:
@@ -180,6 +203,36 @@ def _bracket(name, value, target, tol):
 
 
 # ---- dimensional -----------------------------------------------------------
+
+@pytest.fixture
+def snp_missing():
+    """A slice of the panel with 2% missing calls, to exercise the imputation."""
+    with np.load(GENO) as z:
+        X = z["snp"][:200, :1000].astype(np.float64) - 1.0
+    X[np.random.default_rng(0).random(X.shape) < 0.02] = np.nan
+    return X
+
+
+@pytest.mark.parametrize("shrink", [False, True])
+def test_kinship_single_quadratic_allocation(snp_missing, shrink):
+    """The kinship is built in place: one n x n allocation, shrunk or not."""
+    n, p = snp_missing.shape
+    assert n != p, "n x n and n x p allocations would be confused"
+
+    probe = AllocationProbe()
+    with probe:
+        K = A_genomic(snp_missing, shrink=shrink)
+
+    assert K.shape == (n, n)
+    count = probe.shapes.count((n, n))
+    assert count == 1, f"{count} n x n allocations, expected 1"
+
+
+def test_kinship_input_untouched(snp_missing):
+    X = snp_missing.copy()
+    A_genomic(X, shrink=True)
+    np.testing.assert_array_equal(X, snp_missing)
+
 
 def test_routing(fitted):
     """The gardes resolved onto the factored path."""

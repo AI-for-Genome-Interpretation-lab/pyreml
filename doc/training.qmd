@@ -89,7 +89,7 @@ is assembled over all original rows and then restricted to the observed
 entries through a residual “incidence” $\mathbf{W}$ such as:
 $\mathbf{R} = \mathbf{W}\left(\mathbf{\Sigma_R} \otimes \mathbf{K_R}\right)\mathbf{W}^\top$.
 
-The variance parameters and $\mathbf{\beta}$ are estimated by direct gradient descent of the
+The variance parameters are estimated by direct gradient descent of the
 negative log-likelihood [@simchoni_integrating_2023], restricted (REML) so as to yield unbiased estimates of the variance
 parameters [@patterson_recovery_1971; @harville_maximum_1977]:
 
@@ -100,14 +100,21 @@ $$
 + (n - p) \log(2\pi),
 $$
 
-with $\mathbf{r} = \mathbf{y}-\mathbf{X}\mathbf{\beta}$.
+with $\mathbf{r} = \mathbf{y}-\mathbf{X}\mathbf{\hat\beta}$, where
+$\mathbf{\hat\beta} = (\mathbf{X}^\top\mathbf{V}^{-1}\mathbf{X})^{-1}\mathbf{X}^\top\mathbf{V}^{-1}\mathbf{y}$
+is the generalized least squares estimate at the current variance parameters:
+$\mathbf{\beta}$ is profiled out of the restricted likelihood. Both
+$\mathbf{X}^\top\mathbf{V}^{-1}\mathbf{X}$ and $\mathbf{X}^\top\mathbf{V}^{-1}\mathbf{r}$ are
+by-products of the factorization, so the profiling costs one $p \times p$ solve per evaluation,
+and since $\partial\ell/\partial\mathbf{\beta} = 0$ at $\mathbf{\hat\beta}$, the dependence of
+$\mathbf{\hat\beta}$ on the variance parameters adds nothing to their gradient.
 
 ### Optimization
 
 The objective is optimized with L-BFGS [@liu_limited_1989] under a strong-Wolfe
 line search, with Adam [@kingma_adam_2017] as a fallback for steps the line
-search cannot complete. The variance parameters and $\mathbf{\beta}$ are
-optimized jointly.
+search cannot complete. Only the variance parameters are optimized,
+$\mathbf{\beta}$ being profiled out.
 
 ### SMW
 
